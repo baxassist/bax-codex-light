@@ -44,7 +44,10 @@ async def test_async_question_buttons_and_reply_use_exact_conversation(tmp_path,
             assert len(bridge.questions) == 1
             if completed:
                 await bridge.on_event(
-                    {"method": "turn/completed", "params": {"threadId": "current", "turn": {"id": "turn"}}}
+                    {
+                        "method": "turn/completed",
+                        "params": {"threadId": "current", "turn": {"id": "turn", "status": "completed"}},
+                    }
                 )
                 assert qid in bridge.questions
                 fake.state = "idle"
@@ -108,7 +111,10 @@ async def test_mixed_async_questions_keep_freeform_and_submit_all_answers(tmp_pa
             assert second in bridge.questions
             if completed:
                 await bridge.on_event(
-                    {"method": "turn/completed", "params": {"threadId": "current", "turn": {"id": "turn"}}}
+                    {
+                        "method": "turn/completed",
+                        "params": {"threadId": "current", "turn": {"id": "turn", "status": "completed"}},
+                    }
                 )
                 fake.state = "idle"
                 bridge.state = "ready"

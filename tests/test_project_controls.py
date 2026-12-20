@@ -50,6 +50,20 @@ async def test_context_uses_last_request_not_accumulated_tokens(tmp_path):
         assert owner.relay.frames[-1]["context"] == {"used": 20000, "max": 100000}
 
 
+async def test_project_read_responses_keep_request_identity(tmp_path):
+    async with project_controller(tmp_path) as (_, owner):
+        await owner.select("a")
+        for op, reply in [
+            ("files.list", "files"),
+            ("files.read", "file.text"),
+            ("sessions.list", "sessions"),
+            ("background.get", "background"),
+        ]:
+            await owner.on_frame({"type": op, "rid": op, "path": "missing.txt"})
+            assert owner.relay.frames[-1]["type"] == reply
+            assert owner.relay.frames[-1]["rid"] == op
+
+
 async def test_background_stop_keeps_original_session_after_selection_changes(tmp_path):
     async with project_controller(tmp_path) as (fake, owner):
         await owner.select("a")

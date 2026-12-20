@@ -110,13 +110,23 @@ class SessionView:
             self.revision += 1
         return resolved
 
-    def snapshot(self, *, state: str, question: dict | None, supports: list[str], force=False) -> dict | None:
+    def snapshot(
+        self,
+        *,
+        state: str,
+        question: dict | None,
+        supports: list[str],
+        turn_id: str | None = None,
+        force=False,
+    ) -> dict | None:
         actions = set(supports) - {"session.view", "history.done", "attachments"}
         if state not in {"ready", "busy", "waiting"}:
             actions = set()
         if state != "ready":
             actions.discard("session.compact")
         if state not in {"busy", "waiting"}:
+            turn_id = None
+        if not turn_id:
             actions.discard("cancel")
         if question is None:
             actions.discard("answer")
@@ -126,6 +136,7 @@ class SessionView:
         ]
         value = {
             "state": state,
+            "turn_id": turn_id or None,
             "question": deepcopy(question),
             "failures": failures,
             "actions": sorted(actions),

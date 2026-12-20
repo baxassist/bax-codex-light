@@ -41,7 +41,10 @@ def test_snapshot_is_immutable_versioned_and_questions_actions_are_source_owned(
     view = SessionView()
     question = {"question_id": "q", "text": "Разрешить?"}
     old = view.snapshot(
-        state="waiting", question=question, supports=["run", "cancel", "answer", "session.compact"]
+        state="waiting",
+        turn_id="t",
+        question=question,
+        supports=["run", "cancel", "answer", "session.compact"],
     )
     question["text"] = "Изменилось"
     new = snapshot(view)

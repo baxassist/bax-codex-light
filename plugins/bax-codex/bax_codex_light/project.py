@@ -494,7 +494,7 @@ class ProjectController:
                 context = {key: usage[key] for key in ("used", "max")}
         await self.send("stats", session=thread_id, model=model, effort=effort, context=context)
 
-    async def send_background(self) -> None:
+    async def send_background(self, rid: str | None = None) -> None:
         running = set()
         errors = []
         for thread_id, bridge in list(self.sessions.items()):
@@ -528,6 +528,7 @@ class ProjectController:
         self.backgrounds = {task["id"]: task for task in tasks}
         await self.send(
             "background",
+            rid=rid,
             tasks=tasks,
             error=("Codex не передал список фоновых процессов: " + "; ".join(dict.fromkeys(errors)))
             if errors
@@ -546,7 +547,10 @@ class ProjectController:
         await self.send(
             "status",
             session=self.selected,
-            state=bridge.state if bridge else "ready",
+            # With no selected thread, readiness refers to the project picker only.
+            state=bridge.state
+            if bridge
+            else ("ready" if not self.selected and self.app and not self.app.closed.is_set() else "offline"),
             background_sessions=self.background_count,
         )
         await self.send_stats(self.selected)
@@ -574,7 +578,9 @@ class ProjectController:
             await bridge.finish_history()
             await self.send_sessions()
 
-    async def send_sessions(self, *, archived: bool = False, cursor: str | None = None) -> None:
+    async def send_sessions(
+        self, *, archived: bool = False, cursor: str | None = None, rid: str | None = None
+    ) -> None:
         if not self.app or self.app.closed.is_set():
             raise RPCError("Codex пока недоступен")
         page = await self.app.list_threads(self.project, archived=archived, cursor=cursor)
@@ -608,7 +614,11 @@ class ProjectController:
                     "session": thread["id"],
                     "title": session_title(thread),
                     "updated_at": thread["updatedAt"],
-                    "entries": 0,
+                    **(
+                        {"turn_id": bridge.turn_id}
+                        if bridge and bridge.turn_id and status in {"busy", "waiting"}
+                        else {}
+                    ),
                     "current": thread["id"] == self.selected,
                     "state": status,
                     "pending_questions": len(bridge.questions) if bridge else 0,
@@ -622,6 +632,7 @@ class ProjectController:
         rows.sort(key=lambda row: (row["updated_at"], row["session"]), reverse=True)
         await self.send(
             "sessions",
+            **({"rid": rid} if rid else {}),
             items=rows,
             archived=archived,
             next_cursor=page.get("nextCursor"),
@@ -654,7 +665,9 @@ class ProjectController:
                     await self.send("history.done", session=selected)
                 await self.send_sessions()
             elif kind == "sessions.list":
-                await self.send_sessions(archived=frame.get("archived") is True, cursor=frame.get("cursor"))
+                await self.send_sessions(
+                    archived=frame.get("archived") is True, cursor=frame.get("cursor"), rid=frame.get("rid")
+                )
             elif kind in {"session.select", "session.close", "session.rename"}:
                 async with self.lock:
                     if frame.get("expected_session") != self.selected:
@@ -727,20 +740,21 @@ class ProjectController:
                             raise
                     await self.send_context(target, frame.get("rid"))
             elif kind == "background.get":
-                await self.send_background()
+                await self.send_background(frame.get("rid"))
             elif kind == "background.stop":
                 target = frame.get("session")
                 if target not in self.sessions:
                     raise ValueError("Этот разговор не подключён к проекту")
-                terminated = await self.app.terminate_background(
-                    target, self.project, str(frame.get("task_id") or "")
-                )
+                task_id = frame.get("task_id")
+                if not isinstance(task_id, str) or not task_id:
+                    raise ValueError("Не указан ID процесса")
+                terminated = await self.app.terminate_background(target, self.project, task_id)
                 if not terminated:
                     raise ValueError("Codex не подтвердил остановку фонового процесса")
-                task = self.backgrounds.get(target + ":" + str(frame.get("task_id") or ""))
+                task = self.backgrounds.get(target + ":" + task_id)
                 if task:
                     task.update(status="stopped", finished_at=time.time())
-                await self.send_background()
+                await self.send_background(frame.get("rid"))
             elif kind == "session.status.get":
                 target = frame.get("session")
                 if not target or target != self.selected or target not in self.sessions:
@@ -812,13 +826,16 @@ class ProjectController:
             elif kind == "files.list":
                 paths = await files.tracked(self.project)
                 await self.send(
-                    "files", paths=paths[: files.MAX_PATHS], truncated=len(paths) > files.MAX_PATHS
+                    "files",
+                    rid=frame.get("rid"),
+                    paths=paths[: files.MAX_PATHS],
+                    truncated=len(paths) > files.MAX_PATHS,
                 )
             elif kind == "files.read":
                 paths = await files.tracked(self.project)
                 path = str(frame.get("path", ""))
                 result = await asyncio.to_thread(files.read, self.project, path, paths)
-                await self.send("file.text", path=path, **result)
+                await self.send("file.text", rid=frame.get("rid"), path=path, **result)
             else:
                 target = frame.get("session")
                 bridge = self.sessions.get(target)
@@ -831,6 +848,8 @@ class ProjectController:
                 if kind == "cancel":
                     turn_id = await self.app.active_turn(target)
                     if turn_id:
+                        if frame.get("expected_turn") != turn_id:
+                            raise ValueError("Ход изменился или не указан. Обновите состояние разговора.")
                         await self.app.interrupt_turn(target, turn_id)
                     await self.send(
                         "cancel.result",

@@ -88,11 +88,36 @@ async def test_live_outcome_is_confirmed_by_codex_and_repeated_event_uses_same_i
     assert b.relay.sent[-1]["type"] == "done" and b.relay.sent[-1]["status"] == status
 
 
+@pytest.mark.parametrize(
+    "turn",
+    [
+        {"id": "turn"},
+        {"status": "completed"},
+        {"id": "turn", "status": None},
+        {"id": "old", "status": "completed"},
+        {"id": "turn", "status": "inProgress"},
+    ],
+)
+async def test_invalid_or_late_completion_preserves_active_turn(tmp_path, turn):
+    b = bridge(tmp_path)
+    b.turn_id = "turn"
+    b.state = "busy"
+    assert b.make_view(force=True)["turn_id"] == "turn"
+    await b.on_event({"method": "turn/completed", "params": {"threadId": "current", "turn": turn}})
+    assert b.turn_id == "turn"
+    assert not any(f["type"] in {"done", "error.resolved"} for f in b.relay.sent)
+    if turn.get("id") != "old":
+        assert b.relay.sent[-1]["type"] == "error"
+
+
 async def test_cancel_ack_never_claims_a_completed_stop_and_targets_exact_session(tmp_path):
     async with project_controller(tmp_path) as (fake, owner):
         await owner.select("a")
         fake.threads["a"]["status"] = {"type": "active", "activeFlags": []}
-        await owner.on_frame({"type": "cancel", "session": "a", "rid": "stop-a"})
+        await owner.on_frame({"type": "cancel", "session": "a", "rid": "late", "expected_turn": "old"})
+        assert owner.relay.frames[-1]["type"] == "error"
+        assert not any(call["method"] == "turn/interrupt" for call in fake.calls)
+        await owner.on_frame({"type": "cancel", "session": "a", "rid": "stop-a", "expected_turn": "turn-a"})
         result = next(f for f in owner.relay.frames if f.get("rid") == "stop-a")
         assert result["type"] == "cancel.result" and result["outcome"] == "requested"
         assert result["session"] == "a" and result["turn_id"] == "turn-a"
@@ -112,7 +137,9 @@ async def test_failed_interrupt_keeps_error_and_never_creates_stopped_marker(tmp
             raise RPCError("Остановка не выполнена")
 
         owner.app.interrupt_turn = fail
-        await owner.on_frame({"type": "cancel", "session": "a", "rid": "failed-stop"})
+        await owner.on_frame(
+            {"type": "cancel", "session": "a", "rid": "failed-stop", "expected_turn": "turn-a"}
+        )
         result = owner.relay.frames[-1]
         assert result["type"] == "error" and result["rid"] == "failed-stop"
         assert not any(f.get("event") == "stopped" for f in owner.relay.frames)

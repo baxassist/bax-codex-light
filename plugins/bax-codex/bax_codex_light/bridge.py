@@ -287,6 +287,7 @@ class Bridge:
             state=self.state,
             question=question["card"] if question else None,
             supports=self.view_supports(),
+            turn_id=self.turn_id,
             force=force,
         )
 
@@ -541,13 +542,16 @@ class Bridge:
             elif kind == "files.list":
                 paths = await files.tracked(self.project)
                 await self.send(
-                    "files", paths=paths[: files.MAX_PATHS], truncated=len(paths) > files.MAX_PATHS
+                    "files",
+                    rid=frame.get("rid"),
+                    paths=paths[: files.MAX_PATHS],
+                    truncated=len(paths) > files.MAX_PATHS,
                 )
             elif kind == "files.read":
                 path = str(frame.get("path", ""))
                 paths = await files.tracked(self.project)
                 result = await asyncio.to_thread(files.read, self.project, path, paths)
-                await self.send("file.text", path=path, **result)
+                await self.send("file.text", rid=frame.get("rid"), path=path, **result)
             else:
                 await self.send_failure(
                     "unsupported",
@@ -941,7 +945,10 @@ class Bridge:
 
     async def on_event(self, event: dict) -> None:
         params = event.get("params", {})
-        turn_id = params.get("turnId") or params.get("turn", {}).get("id")
+        turn = params.get("turn")
+        turn_id = params.get("turnId") or (turn.get("id") if isinstance(turn, dict) else None)
+        if not isinstance(turn_id, str):
+            turn_id = None
         # Только подтверждённый native turn; текущая сессия/последний run не доказательство.
         with command_context({"traceparent": self.turn_traces.get(turn_id)}):
             await self._on_event(event)
@@ -999,6 +1006,21 @@ class Bridge:
             await self._drain()
         elif method == "turn/completed":
             turn = params.get("turn", {})
+            if (
+                not isinstance(turn, dict)
+                or not isinstance(turn.get("id"), str)
+                or not turn["id"].strip()
+                or turn.get("status") not in ("completed", "interrupted", "failed")
+            ):
+                await self.send(
+                    "error",
+                    code="invalid_turn_result",
+                    operation="turn",
+                    message="Codex не подтвердил исход хода. Обновите состояние разговора.",
+                )
+                return
+            if self.turn_id and self.turn_id != turn["id"]:
+                return
             marker = stopped_entry(turn)
             if marker and self.history:
                 stamp = marker.get("created_at")
@@ -1012,16 +1034,14 @@ class Bridge:
                     turn_id=turn["id"],
                     **({"created_at": stamp} if stamp else {}),
                 )
-            if params.get("turn", {}).get("error"):
-                await self.send_turn_failure(params["turn"])
+            if turn["status"] == "failed" or turn.get("error"):
+                await self.send_turn_failure(turn)
             else:
                 self.last_failure = None
                 for identity, failure in list(self.failures.items()):
                     if failure.get("turn_id") == turn.get("id"):
                         del self.failures[identity]
-                await self.send(
-                    "error.resolved", turn_id=turn.get("id", ""), turn_status=turn.get("status", "completed")
-                )
+                await self.send("error.resolved", turn_id=turn["id"], turn_status=turn["status"])
             self.turn_id = ""
             # Асинхронный вопрос остаётся доступным и после завершения хода.
             for request_id, request in list(self.requests.items()):
@@ -1032,9 +1052,9 @@ class Bridge:
                         await self.send("question.resolved", question_id=qid)
             await self.send(
                 "done",
-                id=self.history.high if self.history else 0,
-                status=turn.get("status", "completed"),
-                turn_id=turn.get("id", ""),
+                status=turn["status"],
+                turn_id=turn["id"],
+                **({"id": self.history.high} if self.history else {}),
             )
         elif method in {"item/started", "item/completed"} and self.history:
             item = params["item"]
