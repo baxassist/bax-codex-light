@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from hashlib import sha256
+from uuid import uuid4
 
 
 def safe_message(value: object) -> str:
@@ -118,7 +118,7 @@ def failure_fields(
         "check_history": "Проверьте историю перед повторной отправкой; задача могла быть принята.",
     }
     text = " ".join(dict.fromkeys(x for x in (explanation, reason, actions.get(action, "")) if x))
-    identity = turn_id or rid or sha256(text.encode()).hexdigest()[:20]
+    identity = turn_id or rid or str(uuid4())
     return {
         "code": code,
         "message": text or "Codex сообщил об ошибке без подробностей.",

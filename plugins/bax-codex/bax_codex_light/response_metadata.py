@@ -1,30 +1,17 @@
 """Параметры ответа из точного журнала Codex, без подстановки текущей модели.
 
 SDK отдаёт ID хода и текст, но legacy history не содержит времени/модели элемента.
-Путь берём только из проверенного thread/read. Содержимое ответов не сохраняем:
-для сопоставления legacy ID используются хеш, ход, роль, phase и порядок совпадений.
+Путь берём только из проверенного thread/read. Сопоставляем по ID, не по тексту,
+времени или порядку появления. Для несовместимых legacy ID оставляем поля пустыми.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
-from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
-
-
-def fingerprint(item: dict, turn_id: str) -> tuple | None:
-    role = {"agentMessage": "assistant", "userMessage": "user"}.get(item.get("type"))
-    text = (
-        item.get("text", "")
-        if role == "assistant"
-        else "".join(part.get("text", "") for part in item.get("content", []) if part.get("type") == "text")
-    )
-    if not role or not text:
-        return None
-    return turn_id, role, item.get("phase"), hashlib.sha256(text.encode()).hexdigest()
+from uuid import uuid4
 
 
 class ResponseMetadata:
@@ -42,8 +29,7 @@ class ResponseMetadata:
         self.inode = None
         self.verified = False
         self.context: dict = {}
-        self.by_id: dict[str, dict] = {}
-        self.by_fingerprint: dict[tuple, list[dict]] = defaultdict(list)
+        self.by_id: dict[tuple[str, str, str], dict] = {}
         self.turns: dict[str, dict] = {}
         self.token_usage: dict = {}
         self.compactions: list[dict] = []
@@ -62,7 +48,6 @@ class ResponseMetadata:
                 self.verified = False
                 self.context = {}
                 self.by_id.clear()
-                self.by_fingerprint.clear()
                 self.turns.clear()
                 self.token_usage = {}
                 self.compactions.clear()
@@ -100,7 +85,7 @@ class ResponseMetadata:
                 return
             self.compactions.append(
                 {
-                    "id": f"{stamp}:{len(self.compactions)}",
+                    "id": str(uuid4()),
                     "at": stamp,
                     "before": dict(self.token_usage) or None,
                     "after": None,
@@ -130,44 +115,40 @@ class ResponseMetadata:
             and payload.get("type") == "message"
             and payload.get("role") in {"assistant", "user"}
         ):
-            text = "".join(
-                part.get("text", "") for part in payload.get("content", []) if isinstance(part, dict)
-            )
+            item_id = payload.get("id")
+            if not isinstance(item_id, str) or not item_id:
+                return
             role = payload["role"]
-            if role == "assistant" and (not text or not self.context):
+            if role == "assistant" and not self.context:
                 return
             # ID пользователя однозначен в проверенном журнале даже до turn_context.
             metadata = (
                 dict(self.context) if role == "assistant" else {"turn_id": self.context.get("turn_id", "")}
             )
-            metadata["role"] = role
             try:
                 stamp = datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00"))
                 if stamp.tzinfo is not None:
                     metadata["created_at"] = stamp.timestamp()
             except (ValueError, KeyError, TypeError):
                 pass
-            item_id = payload.get("id")
-            if isinstance(item_id, str) and item_id:
-                if item_id in self.by_id:
-                    return
-                self.by_id[item_id] = metadata
-            key = metadata["turn_id"], role, payload.get("phase"), hashlib.sha256(text.encode()).hexdigest()
-            self.by_fingerprint[key].append(metadata)
+            self.by_id.setdefault((metadata["turn_id"], role, item_id), metadata)
 
     def decorate(self, entries: list[dict]) -> dict[tuple[str, str], dict]:
         self.refresh()
         result = {}
-        groups = defaultdict(list)
         for entry in entries:
             item, turn = entry["item"], entry["turnId"]
-            key = turn, item["id"]
-            if metadata := self.by_id.get(item["id"]):
-                role = "user" if item.get("type") == "userMessage" else "assistant"
-                if metadata.get("role") == role and (role == "user" or metadata["turn_id"] == turn):
-                    result[key] = {k: v for k, v in metadata.items() if k != "role"}
-            elif value := fingerprint(item, turn):
-                groups[value].append(key)
+            item_id = item.get("id")
+            if not isinstance(item_id, str) or not item_id:
+                continue
+            key = turn, item_id
+            role = {"agentMessage": "assistant", "userMessage": "user"}.get(item.get("type"))
+            if role:
+                metadata = self.by_id.get((turn, role, item_id))
+                if metadata is None and role == "user":
+                    metadata = self.by_id.get(("", role, item_id))
+                if metadata:
+                    result[key] = dict(metadata)
             # В paginated API время элемента известно независимо от журнала.
             stamp = (
                 (entry.get("startedAtMs") or entry.get("completedAtMs"))
@@ -176,27 +157,7 @@ class ResponseMetadata:
             )
             if isinstance(stamp, (int, float)) and stamp > 0:
                 result.setdefault(key, {})["created_at"] = stamp / 1000
-        for value, keys in groups.items():
-            candidates = self.by_fingerprint.get(value, [])
-            if len(candidates) == len(keys):
-                # entries идут от раннего к позднему. Полная legacy-пачка хода
-                # позволяет различить даже одинаковые ответы с разным временем.
-                for key, metadata in zip(keys, candidates, strict=True):
-                    result[key] = {
-                        **{k: v for k, v in metadata.items() if k != "role"},
-                        **result.get(key, {}),
-                    }
-            elif candidates:
-                # Неполное/неоднозначное совпадение: только одинаковые параметры,
-                # время и модель соседнего ответа угадывать нельзя.
-                common = {
-                    k: v
-                    for k, v in candidates[0].items()
-                    if k != "role" and all(c.get(k) == v for c in candidates)
-                }
-                for key in keys:
-                    result[key] = {**common, **result.get(key, {})}
         return result
 
     def live(self, item: dict, turn_id: str) -> dict:
-        return self.decorate([{"item": item, "turnId": turn_id}]).get((turn_id, item["id"]), {})
+        return self.decorate([{"item": item, "turnId": turn_id}]).get((turn_id, item.get("id")), {})

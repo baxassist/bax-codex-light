@@ -44,22 +44,33 @@ def test_history_uses_own_turn_parameters_and_never_current_model(tmp_path):
     path, metadata = fixture(tmp_path)
     append(path, "old", "old-model", item_id="raw-old")
     append(path, "new", "new-model", item_id="raw-new", timestamp="2026-10-04T13:00:00Z")
-    values = metadata.decorate([entry("old"), entry("new"), entry("unknown")])
-    assert values[("old", "legacy")]["model"] == "old-model"
-    assert values[("new", "legacy")]["model"] == "new-model"
-    assert values[("new", "legacy")]["created_at"] - values[("old", "legacy")]["created_at"] == 3600
-    assert ("unknown", "legacy") not in values
-    assert metadata.decorate([entry("old")])[("old", "legacy")] == values[("old", "legacy")]
+    old, new = entry("old", "raw-old", "Другой текст"), entry("new", "raw-new")
+    values = metadata.decorate([old, new, entry("unknown", "raw-old")])
+    assert values[("old", "raw-old")]["model"] == "old-model"
+    assert values[("new", "raw-new")]["model"] == "new-model"
+    assert values[("new", "raw-new")]["created_at"] - values[("old", "raw-old")]["created_at"] == 3600
+    assert ("unknown", "raw-old") not in values
+    assert metadata.live(old["item"], "old") == values[("old", "raw-old")]
+    assert metadata.decorate([entry("old"), entry("new")]) == {}
 
 
 def test_ambiguous_repeated_reply_omits_guessed_time(tmp_path):
     path, metadata = fixture(tmp_path)
     append(path, "same", "model", item_id="raw-1")
     append(path, "same", "model", item_id="raw-2", timestamp="2026-10-04T13:00:00Z")
-    partial = metadata.decorate([entry("same")])[("same", "legacy")]
-    assert partial["model"] == "model" and "created_at" not in partial
-    full = metadata.decorate([entry("same", "first"), entry("same", "second")])
-    assert full[("same", "second")]["created_at"] > full[("same", "first")]["created_at"]
+    assert metadata.decorate([entry("same")]) == {}
+    assert metadata.decorate([entry("same", "first"), entry("same", "second")]) == {}
+    full = metadata.decorate([entry("same", "raw-2"), entry("same", "raw-1")])
+    assert full[("same", "raw-2")]["created_at"] > full[("same", "raw-1")]["created_at"]
+
+
+def test_anonymous_failures_are_distinct_even_with_same_reason():
+    from bax_codex_light.errors import failure_fields
+
+    def error():
+        return failure_fields("failed", "Повтор", operation="history")["error_id"]
+
+    assert error() != error()
 
 
 def test_foreign_journal_is_rejected_and_unfinished_line_is_retried(tmp_path):
@@ -67,10 +78,10 @@ def test_foreign_journal_is_rejected_and_unfinished_line_is_retried(tmp_path):
     append(path, "turn", "model")
     data = path.read_bytes()
     path.write_bytes(data[:-1])
-    assert metadata.decorate([entry("turn")]) == {}
+    assert metadata.decorate([entry("turn", "raw")]) == {}
     with path.open("ab") as file:
         file.write(b"\n")
-    assert metadata.decorate([entry("turn")])[("turn", "legacy")]["model"] == "model"
+    assert metadata.decorate([entry("turn", "raw")])[("turn", "raw")]["model"] == "model"
     path.write_text(
         json.dumps({"type": "session_meta", "payload": {"id": "foreign", "cwd": str(tmp_path)}}) + "\n"
     )
@@ -236,10 +247,9 @@ def test_repeated_user_text_is_role_scoped_and_partial_history_never_guesses_tim
                 + "\n"
             )
     full = metadata.decorate([user_entry("turn", "one"), user_entry("turn", "two")])
-    assert full[("turn", "two")]["created_at"] - full[("turn", "one")]["created_at"] == 60
-    partial = metadata.decorate([user_entry("turn", "one")])[("turn", "one")]
-    assert "created_at" not in partial and "model" not in partial
-    assert metadata.decorate([entry("turn", text="Вопрос")])[("turn", "legacy")]["model"] == "model"
+    assert full == {}
+    assert metadata.decorate([user_entry("turn", "one"), user_entry("turn", "raw")]) == {}
+    assert metadata.decorate([entry("turn", "raw")])[("turn", "raw")]["model"] == "model"
 
 
 def test_user_sdk_start_time_is_not_replaced_by_completion_time(tmp_path):
