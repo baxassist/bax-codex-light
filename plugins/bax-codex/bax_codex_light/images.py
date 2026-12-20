@@ -5,11 +5,11 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
-import hashlib
 import os
 import stat
 import sys
 from pathlib import Path
+from uuid import uuid4
 
 from .files import allowed
 from .tracing import dependency
@@ -99,16 +99,17 @@ async def from_item(item: dict) -> list[dict]:
     """Одинаковые безопасные вложения для live/history точного native userMessage."""
     if item.get("type") != "userMessage":
         return []
-    result, seen, total, processed = [], set(), 0, 0
+    result, total = [], 0
     for part in item.get("content", []):
         if not isinstance(part, dict) or part.get("type") not in {"image", "localImage"}:
             continue
-        if processed >= MAX_IMAGES:
+        if len(result) >= MAX_IMAGES:
             break
-        processed += 1
         index = len(result) + 1
         picture = {
-            "url": f"bax-input-image:unavailable:{index}",
+            # У native image нет собственного ID. Не склеиваем одинаковые
+            # байты и не обещаем тождества отдельных фото при перечитывании.
+            "url": f"bax-input-image:{uuid4()}",
             "name": f"Фото {index}",
             "filename": f"photo-{index}",
         }
@@ -142,17 +143,11 @@ async def from_item(item: dict) -> list[dict]:
                 data = base64.b64decode(encoded, validate=True)
             if total + len(data) > MAX_TOTAL_BYTES:
                 raise ValueError("Превышен размер вложений")
-            digest = hashlib.sha256(data).hexdigest()
-            if digest in seen:
-                continue
-            seen.add(digest)
             total += len(data)
             suffix = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}[
                 mime
             ]
-            picture.update(
-                url=f"bax-input-image:{digest}", mime=mime, data=encoded, filename=f"photo-{index}{suffix}"
-            )
+            picture.update(mime=mime, data=encoded, filename=f"photo-{index}{suffix}")
         except (OSError, ValueError):
             picture["error"] = "Изображение недоступно. Прикрепите его заново."
         result.append(picture)

@@ -7,6 +7,13 @@ def snapshot(view, **kwargs):
     )
 
 
+def test_anonymous_failures_with_equal_codes_remain_separate():
+    view = SessionView()
+    for _ in range(2):
+        view.observe("error", {"operation": "run", "code": "agent_offline"})
+    assert len({failure["error_id"] for failure in snapshot(view)["failures"]}) == 2
+
+
 def test_source_resolves_only_exact_delivery_and_places_failure_at_its_turn():
     view = SessionView()
     for rid in ("a", "b"):

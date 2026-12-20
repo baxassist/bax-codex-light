@@ -40,11 +40,7 @@ class SessionView:
         if kind == "error" and fields.get("scope", "session") == "session":
             if fields.get("operation") in {"subscribe", "history"}:
                 return
-            identity = (
-                fields.get("error_id")
-                or fields.get("rid")
-                or ":".join(str(fields.get(key, "")) for key in ("operation", "turn_id", "code"))
-            )
+            identity = fields.get("error_id") or fields.get("rid") or str(uuid4())
             self.failures[identity] = {**deepcopy(fields), "error_id": identity}
             self.failure_versions[identity] = self.revision
         elif kind == "error.resolved":

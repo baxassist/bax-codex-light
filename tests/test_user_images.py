@@ -1,6 +1,6 @@
 import base64
 import sys
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -24,7 +24,10 @@ async def test_native_data_url_is_bounded_and_does_not_disclose_original_url():
     assert pictures[0]["url"].startswith("bax-input-image:")
     assert pictures[0]["mime"] == "image/png"
     assert await images.from_item({**value, "type": "agentMessage"}) == []
-    assert await images.from_item(item(value["content"] * 10)) == pictures
+    repeated = await images.from_item(item(value["content"] * 11))
+    assert len(repeated) == 10
+    assert len({UUID(row["url"].removeprefix("bax-input-image:")) for row in repeated}) == 10
+    assert all(row["data"] == pictures[0]["data"] for row in repeated)
 
 
 @pytest.mark.parametrize(
@@ -126,6 +129,10 @@ async def test_live_and_history_user_images_share_native_item_and_request_id(tmp
     )
     live = next(row for row in bridge.relay.sent if row["type"] == "message")
     page = (await bridge.history.page())[0]
-    assert live["images"] == page["images"]
+    assert live["message_id"] == page["message_id"]
+    assert live["images"][0]["url"] != page["images"][0]["url"]  # нет ID самого вложения
+    assert [{**row, "url": None} for row in live["images"]] == [
+        {**row, "url": None} for row in page["images"]
+    ]
     assert live["rid"] == page["rid"] == value["clientId"]
     assert live["text"] == page["text"] == "Фото"
