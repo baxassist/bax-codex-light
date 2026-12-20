@@ -475,6 +475,12 @@ async def test_voice_job_has_stable_id_and_ack_after_turn_start(tmp_path):
     await b.on_frame(frame)
     assert len(b.queue) == 1
     assert not any(item["type"] == "voice.accepted" for item in b.relay.sent)
+    # The job is the command address, not the native user message's clientId.
+    echo = next(row for row in b.relay.sent if row["type"] == "message" and row["kind"] == "user")
+    assert echo["rid"] == cid != job
+    await b.send_history()
+    previews = [row for row in b.relay.sent if row["type"] == "message" and row["kind"] == "user"]
+    assert len(previews) == 2 and all(row["rid"] == cid for row in previews)
     assert b.outbox[cid].steer_allowed is True
     b.app.state = "idle"
     await b._drain()

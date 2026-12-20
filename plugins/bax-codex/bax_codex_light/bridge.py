@@ -392,7 +392,7 @@ class Bridge:
                         "kind": "user",
                         "text": submission.preview,
                         **({"created_at": submission.created_at} if submission.created_at else {}),
-                        "rid": submission.request_id,
+                        "rid": client_id if submission.voice_job_id else submission.request_id,
                         **(
                             {"accepted_text": submission.accepted_text}
                             if submission.accepted_text is not None
@@ -676,7 +676,9 @@ class Bridge:
                 kind="user",
                 text=submission.preview,
                 created_at=submission.created_at,
-                rid=submission.request_id,
+                # Voice commands use the job UUID for receipts, but the native
+                # message and all its previews share the recording clientId.
+                rid=client_id if submission.voice_job_id else submission.request_id,
                 **(
                     {"accepted_text": submission.accepted_text}
                     if submission.accepted_text is not None
