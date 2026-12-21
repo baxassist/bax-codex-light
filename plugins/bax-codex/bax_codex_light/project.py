@@ -578,6 +578,17 @@ class ProjectController:
             await bridge.finish_history()
             await self.send_sessions()
 
+    def can_archive(self, thread: dict) -> bool:
+        # Список и сама команда проверяют одни и те же условия. Состояние из
+        # списка не заменяет повторное чтение сессии непосредственно до архива.
+        if thread["status"]["type"] not in {"idle", "notLoaded"}:
+            return False
+        tid = thread["id"]
+        bridge = self.sessions.get(tid)
+        if not bridge:
+            return not self.saved.get(tid, {}).get("pending")
+        return bridge.state == "ready" and not (bridge.queue or bridge.outbox or bridge.questions)
+
     async def send_sessions(
         self, *, archived: bool = False, cursor: str | None = None, rid: str | None = None
     ) -> None:
@@ -604,11 +615,9 @@ class ProjectController:
                 continue
             self.catalog[thread["id"]] = thread
             bridge = self.sessions.get(thread["id"])
-            status = (
-                bridge.state
-                if bridge
-                else ("ready" if thread["status"]["type"] == "systemError" else thread["status"]["type"])
-            )
+            status = bridge.state if bridge else thread["status"]["type"]
+            if status == "systemError":
+                status = "unknown"
             rows.append(
                 {
                     "session": thread["id"],
@@ -626,6 +635,7 @@ class ProjectController:
                     if bridge
                     else len(self.saved.get(thread["id"], {}).get("pending", {})),
                     "archived": archived,
+                    "can_archive": not archived and self.can_archive(thread),
                     "last_error": bridge.last_failure if bridge else None,
                 }
             )
@@ -1017,13 +1027,8 @@ class ProjectController:
     async def close_session(self, thread_id: str, rid: str | None) -> None:
         # Закрытие не останавливает чужую работу и не удаляет историю.
         thread = await self.app.read_thread(thread_id, self.project)
-        bridge = self.sessions.get(thread_id)
-        if (
-            (not bridge and self.saved.get(thread_id, {}).get("pending"))
-            or thread["status"]["type"] == "active"
-            or (bridge and (bridge.queue or bridge.outbox or bridge.questions))
-        ):
-            raise ValueError("Сессия ещё работает или ждёт ответа. Сначала остановите задачу или ответьте")
+        if thread["id"] != thread_id or not self.can_archive(thread):
+            raise ValueError("Не подтверждено, что сессия свободна. Проверьте её состояние перед закрытием")
         await self.app.archive_thread(thread_id)
         self.sessions.pop(thread_id, None)
         self.saved.pop(thread_id, None)

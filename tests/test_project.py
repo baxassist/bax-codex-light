@@ -378,7 +378,11 @@ async def test_system_error_session_opens_with_history_and_failure_reason(tmp_pa
         fake.threads["a"]["status"] = {"type": "systemError"}
         await owner.send_sessions()
         rows = next(frame["items"] for frame in owner.relay.frames if frame["type"] == "sessions")
-        assert next(row for row in rows if row["session"] == "a")["state"] == "ready"
+        failed = next(row for row in rows if row["session"] == "a")
+        assert failed["state"] == "unknown" and failed["can_archive"] is False
+        with pytest.raises(ValueError):
+            await owner.close_session("a", "unsafe")
+        assert "a" not in fake.archived
         await owner.select("a")
         assert owner.selected == "a"
         assert owner.sessions["a"].state == "ready"
@@ -600,10 +604,14 @@ async def test_foreign_project_cannot_be_selected_or_closed(tmp_path):
 async def test_close_archives_idle_thread_and_restore_reads_history(tmp_path):
     async with project_controller(tmp_path) as (fake, owner):
         await owner.select("a")
+        await owner.send_sessions()
+        rows = owner.relay.frames[-1]["items"]
+        assert next(r for r in rows if r["session"] == "a")["can_archive"] is True
         await owner.on_frame({"type": "session.close", "session": "a", "expected_session": "a"})
         assert owner.selected == "" and "a" in fake.archived and owner.relay.connected
         await owner.send_sessions(archived=True)
         assert owner.relay.frames[-1]["items"][0]["archived"] is True
+        assert owner.relay.frames[-1]["items"][0]["can_archive"] is False
         await owner.on_frame(
             {"type": "session.select", "session": "a", "archived": True, "expected_session": ""}
         )
@@ -624,6 +632,9 @@ async def test_close_does_not_discard_background_work(tmp_path, pending):
             a.outbox["cid"] = Submission("pending")
         else:
             a.questions["qid"] = {}
+        await owner.send_sessions()
+        rows = owner.relay.frames[-1]["items"]
+        assert next(r for r in rows if r["session"] == "a")["can_archive"] is False
         await owner.on_frame({"type": "session.close", "session": "a", "expected_session": "a"})
         assert owner.selected == "a" and "a" not in fake.archived
 
