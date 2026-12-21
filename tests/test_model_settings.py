@@ -52,7 +52,26 @@ async def test_busy_choice_is_durable_and_only_changes_next_start(tmp_path):
         assert "approvalPolicy" not in start["params"] and "sandbox" not in start["params"]
         assert fake.threads["b"]["model"] == "chosen-model"
         assert a.model_selection is None
+        snapshot = [f for f in owner.relay.frames if f["type"] == "model.settings"][-1]
+        assert "rid" not in snapshot and not snapshot["pending"]
         assert not any(c["method"] == "turn/interrupt" for c in fake.calls)
+
+
+async def test_unaddressed_settings_must_not_mutate_or_resemble_receipts(tmp_path):
+    async with project_controller(tmp_path) as (fake, owner):
+        await owner.select("a")
+        fake.calls.clear()
+        for invalid in [None, "", "  ", 1, False]:
+            for choice in [
+                {"type": "model.set", "model": "other-model", "effort": "low"},
+                {"type": "permissions.set", "mode": "full-access", "confirm_full_access": True},
+            ]:
+                await owner.on_frame({**choice, "session": "a", "rid": invalid})
+                assert owner.relay.frames[-1]["type"] == "error"
+                assert "rid" not in owner.relay.frames[-1]
+        assert not fake.calls
+        assert owner.sessions["a"].model_selection is None
+        assert owner.sessions["a"].permission_selection is None
 
 
 async def test_stale_session_and_unsupported_effort_do_not_change_any_choice(tmp_path):

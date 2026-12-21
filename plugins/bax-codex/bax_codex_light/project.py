@@ -662,6 +662,16 @@ class ProjectController:
     async def on_frame(self, frame: dict) -> None:
         try:
             kind = frame.get("type")
+            if kind in {"model.get", "model.set", "permissions.get", "permissions.set"}:
+                rid = frame.get("rid")
+                if not isinstance(rid, str) or not rid.strip():
+                    await self.send(
+                        "error",
+                        operation=kind,
+                        code="invalid_frame",
+                        message="Нет идентификатора запроса настроек. Команда не выполнена.",
+                    )
+                    return
             if kind == "feed.published":
                 pending = self.publications.get(frame.get("rid"))
                 if pending and not pending.done():
@@ -960,8 +970,8 @@ class ProjectController:
                 item["mode"] == mode and item["allowed"] for item in available
             ):
                 raise ValueError("Этот режим недоступен по правилам Codex на компьютере")
-            if mode == "full-access" and frame.get("confirm_full_access") is not True:
-                raise ValueError("Подтвердите полный доступ к файлам и сети без запросов разрешения")
+            if frame.get("confirm_full_access") is not (mode == "full-access"):
+                raise ValueError("Подтверждение полного доступа не соответствует выбранному режиму")
             bridge = self.sessions[target]
             bridge.permission_selection = None if mode == mode_of(config) else mode
             self.save()
@@ -980,7 +990,7 @@ class ProjectController:
         await self.send(
             "permissions.settings",
             session=target,
-            rid=rid,
+            **({"rid": rid} if rid is not None else {}),
             mode=bridge.permission_selection or current,
             current_mode=current,
             pending=bool(bridge.permission_selection),
@@ -1031,7 +1041,7 @@ class ProjectController:
         await self.send(
             "model.settings",
             session=target,
-            rid=rid,
+            **({"rid": rid} if rid is not None else {}),
             **selected,
             current_model=current["model"],
             current_effort=current["effort"],

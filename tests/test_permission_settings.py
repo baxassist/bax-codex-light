@@ -13,7 +13,15 @@ async def test_busy_permission_choice_is_durable_and_applies_only_to_next_turn(t
         fake.threads["a"]["status"] = {"type": "active", "activeFlags": []}
         a.state, a.turn_id = "busy", "turn-a"
         template = dict(owner.template)
-        await owner.on_frame({"type": "permissions.set", "session": "a", "mode": "read-only", "rid": "pick"})
+        await owner.on_frame(
+            {
+                "type": "permissions.set",
+                "session": "a",
+                "mode": "read-only",
+                "rid": "pick",
+                "confirm_full_access": False,
+            }
+        )
         receipt = owner.relay.frames[-1]
         assert receipt["type"] == "permissions.settings" and receipt["rid"] == "pick"
         assert receipt["pending"] and receipt["current_mode"] == "custom"
@@ -39,6 +47,7 @@ async def test_busy_permission_choice_is_durable_and_applies_only_to_next_turn(t
         assert a.permission_selection is None
         applied = [f for f in owner.relay.frames if f["type"] == "permissions.settings"][-1]
         assert applied["current_mode"] == "read-only" and not applied["pending"]
+        assert "rid" not in applied
         assert not fake.permission_configs.get("b")
         assert not any(
             c["method"] in {"turn/interrupt", "config/value/write", "config/batchWrite"} for c in fake.calls
@@ -67,6 +76,18 @@ async def test_read_and_invalid_choices_never_change_codex(tmp_path):
             assert owner.relay.frames[-1]["type"] == "permissions.settings"
             assert owner.relay.frames[-1]["error"]
             assert owner.sessions["a"].permission_selection is None
+        for invalid in [True, 0, None, "false"]:
+            await owner.on_frame(
+                {
+                    "type": "permissions.set",
+                    "rid": str(uuid4()),
+                    "session": "a",
+                    "mode": "read-only",
+                    "confirm_full_access": invalid,
+                }
+            )
+            assert owner.relay.frames[-1]["error"]
+            assert owner.sessions["a"].permission_selection is None
         assert not fake.permission_configs
 
 
@@ -81,6 +102,7 @@ async def test_managed_requirements_reject_full_access_and_named_profiles(tmp_pa
             await owner.on_frame(
                 {
                     "type": "permissions.set",
+                    "rid": str(uuid4()),
                     "session": "a",
                     "mode": "full-access",
                     "confirm_full_access": True,
@@ -94,7 +116,13 @@ async def test_explicit_full_access_and_return_to_current_mode(tmp_path):
     async with project_controller(tmp_path) as (fake, owner):
         await owner.select("a")
         await owner.on_frame(
-            {"type": "permissions.set", "session": "a", "mode": "full-access", "confirm_full_access": True}
+            {
+                "type": "permissions.set",
+                "session": "a",
+                "mode": "full-access",
+                "confirm_full_access": True,
+                "rid": "select",
+            }
         )
         assert owner.sessions["a"].permission_selection == "full-access"
         assert not fake.permission_configs
@@ -104,10 +132,24 @@ async def test_explicit_full_access_and_return_to_current_mode(tmp_path):
         start = next(c for c in fake.calls if c["method"] == "turn/start")
         assert start["params"]["sandboxPolicy"] == {"type": "dangerFullAccess"}
         assert start["params"]["approvalPolicy"] == "never"
-        await owner.on_frame({"type": "permissions.set", "session": "a", "mode": "read-only"})
+        await owner.on_frame(
+            {
+                "type": "permissions.set",
+                "session": "a",
+                "mode": "read-only",
+                "confirm_full_access": False,
+                "rid": "read",
+            }
+        )
         assert owner.sessions["a"].permission_selection == "read-only"
         await owner.on_frame(
-            {"type": "permissions.set", "session": "a", "mode": "full-access", "confirm_full_access": True}
+            {
+                "type": "permissions.set",
+                "session": "a",
+                "mode": "full-access",
+                "confirm_full_access": True,
+                "rid": "return",
+            }
         )
         assert owner.sessions["a"].permission_selection is None
 
