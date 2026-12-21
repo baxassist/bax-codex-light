@@ -28,6 +28,7 @@ log = logging.getLogger(__name__)
 ATTACH_READY_TIMEOUT = 15
 PROJECT_SUPPORTS = [
     *SUPPORTS,
+    "run.next",
     "sessions.list",
     "session.select",
     "session.close",
@@ -174,6 +175,7 @@ class ProjectController:
                         "text": item.text,
                         "error": item.error,
                         "steer_allowed": item.steer_allowed,
+                        "after_turn": item.after_turn,
                         "image_count": item.image_count,
                         "images": item.images
                         if bridge.delivery_receipts.get(cid, {}).get("state") == "queued"
@@ -372,6 +374,7 @@ class ProjectController:
                     error=pending.get("error")
                     or "Контроллер перезапущен. Проверьте историю перед повторной отправкой.",
                     steer_allowed=pending.get("steer_allowed", True),
+                    after_turn=pending.get("after_turn"),
                     image_count=pending.get("image_count", 0),
                     images=pending.get("images", []),
                     accepted_text=pending.get("accepted_text"),

@@ -37,6 +37,7 @@ class Submission:
     error: str = ""
     # Поздний ответ на async-вопрос не вмешивается в другой уже активный ход.
     steer_allowed: bool = True
+    after_turn: str | None = None
     request_id: str | None = None
     delivery: str = "unknown"
     images: list[dict] = field(default_factory=list)
@@ -631,9 +632,16 @@ class Bridge:
                 client_id = str(UUID(raw_id))
             except (KeyError, ValueError, TypeError):
                 raise ValueError("Задаче нужен постоянный UUID client_id") from None
+            payload = {"text": text, "attachments": frame.get("attachments", [])}
+            separate = "intent" in frame or "expected_turn" in frame
+            if separate:
+                turn = frame.get("expected_turn")
+                if frame.get("intent") != "next" or not isinstance(turn, str) or not turn.strip():
+                    raise ValueError("Укажите способ отправки и идентификатор хода")
+                payload.update(intent="next", expected_turn=turn)
             fingerprint = hashlib.sha256(
                 json.dumps(
-                    {"text": text, "attachments": frame.get("attachments") or []},
+                    payload,
                     sort_keys=True,
                     ensure_ascii=False,
                     separators=(",", ":"),
@@ -654,10 +662,14 @@ class Bridge:
             if voice_job_id and client_id in self.outbox:
                 return
             account_scope, _ = await self.app.account_scope()
+            if separate and await self.app.active_turn(self.thread_id) != frame["expected_turn"]:
+                raise ValueError("Ход изменился. Проверьте разговор.")
             self.queue.append((client_id, text))
             submission = Submission(
                 text,
                 images=picture_inputs,
+                steer_allowed=not separate,
+                after_turn=frame.get("expected_turn"),
                 image_count=len(picture_inputs),
                 accepted_text=frame["text"] if document_text else None,
                 request_id=frame.get("rid"),
@@ -741,9 +753,9 @@ class Bridge:
                     target_turn = ""
                     if self.state in {"busy", "waiting"}:
                         # Способ ввода не превращает уточнение в отдельную задачу.
-                        # Учитываем также голосовые, сохранённые старой версией
-                        # с steer_allowed=False; неизвестные отправки не в queue.
-                        if self.outbox[client_id].steer_allowed or self.outbox[client_id].voice_job_id:
+                        # Явная следующая задача ждёт свободного хода даже после восстановления.
+                        item = self.outbox[client_id]
+                        if not item.after_turn and (item.steer_allowed or item.voice_job_id):
                             target_turn = self.turn_id or await self.app.active_turn(self.thread_id)
                         if not target_turn:
                             deferred.add(client_id)

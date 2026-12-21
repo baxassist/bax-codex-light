@@ -119,7 +119,7 @@ class SessionView:
         turn_id: str | None = None,
         force=False,
     ) -> dict | None:
-        actions = set(supports) - {"session.view", "history.done", "attachments"}
+        actions = set(supports) - {"session.view", "history.done", "attachments", "run.next"}
         if state not in {"ready", "busy", "waiting"}:
             actions = set()
         if state != "ready":

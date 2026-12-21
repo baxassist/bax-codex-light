@@ -160,6 +160,26 @@ async def test_live_reused_item_id_updates_only_its_turn_and_matches_history(tmp
         await b.cancel_metadata_tasks()
 
 
+async def test_next_task_is_never_steered_and_keeps_its_identity(tmp_path):
+    b = bridge(tmp_path)
+    b.app.active_turn_id = b.turn_id = "active"
+    cid = str(uuid4())
+    frame = dict(type="run", rid=cid, client_id=cid, text="Задача", intent="next", expected_turn="active")
+    for target in [None, "other", 1, ""]:
+        await b.on_frame({**frame, "expected_turn": target})
+        assert b.relay.sent[-1]["type"] == "error"
+        assert not b.queue and not b.app.calls and not b.app.steers
+    await b.on_frame(frame)
+    assert len(b.queue) == 1 and not b.app.steers
+    assert not b.outbox[cid].steer_allowed
+    await b.on_frame({**frame, "expected_turn": "other"})
+    assert b.relay.sent[-1]["type"] == "error"
+    b.app.state = "idle"
+    await b._drain()
+    await b.on_frame(frame)
+    assert b.app.calls == [("current", "Задача")] and not b.app.steers
+
+
 async def test_missing_active_turn_id_queues_then_delivers_backlog_in_one_turn(tmp_path):
     b = bridge(tmp_path)
     await b.on_frame({"client_id": str(uuid4()), "type": "run", "text": "первое"})

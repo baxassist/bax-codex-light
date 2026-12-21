@@ -40,7 +40,7 @@ wheels = [
 
 [[package]]
 name = "bax-codex-light-agent"
-version = "0.5.54"
+version = "0.5.55"
 source = { editable = "." }
 dependencies = [
     { name = "mcp" },
