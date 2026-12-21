@@ -438,6 +438,18 @@ class Bridge:
         resolved = self.view.reconcile_turns(turns, baseline)
         for identity in resolved:
             self.failures.pop(identity, None)
+        # Только адаптер знает порядок recent_turns. Оба ID обязаны быть в
+        # ответе Codex: неполная страница не доказывает судьбу другого хода.
+        if turns and turns[-1].get("status") in {"inProgress", "completed", "interrupted", "failed"}:
+            current = turns[-1].get("id")
+            previous = {t["id"] for t in turns[:-1] if isinstance(t.get("id"), str) and t["id"].strip()}
+            if isinstance(current, str) and current.strip():
+                for identity, failure in list(self.view.failures.items()):
+                    if failure.get("operation") == "turn" and failure.get("turn_id") in previous - {current}:
+                        self.view.observe(
+                            "error.resolved", {"error_id": identity, "superseded_by_turn_id": current}
+                        )
+                        self.failures.pop(identity, None)
         sent = set()
         # Старые неудачные ходы остаются в Codex, но после продолжения работы
         # больше не являются текущей проблемой разговора.

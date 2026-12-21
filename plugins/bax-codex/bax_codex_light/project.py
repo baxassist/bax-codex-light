@@ -78,6 +78,11 @@ class SessionBridge(Bridge):
     def persist_delivery(self) -> None:
         self.owner.save()
 
+    async def _drain_queue(self) -> None:
+        # Сжатие занимает сессию, но не закрывает приём в сохранённую очередь.
+        if self.thread_id not in self.owner.compacting:
+            await super()._drain_queue()
+
     def start_options(self) -> dict:
         result = dict(self.model_selection or {})
         if self.permission_selection:
@@ -130,6 +135,7 @@ class ProjectController:
         self.endpoint = endpoint
         self.identity = "project:" + hashlib.sha256(str(self.project).encode()).hexdigest()[:32]
         self.compacting: set[str] = set()
+        self.compaction_requests: dict[str, str] = {}
         self.compaction_baselines: dict[str, str | None] = {}
         self.selected = ""
         self.sessions: dict[str, SessionBridge] = {}
@@ -725,7 +731,10 @@ class ProjectController:
                     if kind == "session.compact":
                         if target in self.compacting:
                             raise ValueError("Сжатие этого разговора уже запущено")
+                        if not isinstance(frame.get("rid"), str) or not frame["rid"].strip():
+                            raise ValueError("Не указан идентификатор запроса сжатия")
                         baseline = await self.app.compaction_history(target, self.project)
+                        self.compaction_requests[target] = frame["rid"]
                         self.compaction_baselines[target] = (
                             baseline["items"][-1]["id"] if baseline["items"] else None
                         )
@@ -750,6 +759,7 @@ class ProjectController:
                         except BaseException:
                             self.compacting.discard(target)
                             self.compaction_baselines.pop(target, None)
+                            self.compaction_requests.pop(target, None)
                             raise
                     await self.send_context(target, frame.get("rid"))
             elif kind == "background.get":
@@ -901,8 +911,11 @@ class ProjectController:
             )
 
     async def send_context(self, thread_id: str, rid=None, error=None) -> None:
+        request = self.compaction_requests.get(thread_id)
         result = await self.app.compaction_history(thread_id, self.project)
-        if thread_id in self.compacting and result["available"] and result["items"]:
+        if request != self.compaction_requests.get(thread_id):
+            return
+        if thread_id in self.compacting and result["available"] is True and result["items"]:
             latest = result["items"][-1]["id"]
             if latest != self.compaction_baselines.get(thread_id):
                 # Shared app-server может не прислать завершающее событие этому клиенту.
@@ -912,14 +925,21 @@ class ProjectController:
                 self.sessions[thread_id].token_usage = await self.app.context_usage(thread_id)
                 await self.send_stats(thread_id)
                 error = None
-        await self.send(
-            "context.history",
+        snapshot = dict(
             session=thread_id,
-            rid=rid,
             compacting=thread_id in self.compacting,
             error=safe_message(error) if error else None,
             **result,
         )
+        if request and not snapshot["compacting"]:
+            self.compaction_requests.pop(thread_id)
+            await self.send("context.history", rid=request, **snapshot)
+            bridge = self.sessions.get(thread_id)
+            if bridge and bridge.queue and bridge.state != "offline":
+                await bridge._drain()
+            if not rid or rid == request:
+                return
+        await self.send("context.history", rid=rid, **snapshot)
 
     async def permission_command(self, frame: dict) -> None:
         target = frame.get("session")
@@ -1144,10 +1164,14 @@ class ProjectController:
             method in {"thread/compacted", "turn/completed", "thread/closed", "thread/archived"}
             or (method == "item/completed" and params.get("item", {}).get("type") == "contextCompaction")
         ):
-            self.compacting.discard(thread_id)
-            self.compaction_baselines.pop(thread_id, None)
-            failure = params.get("turn", {}).get("error") or {}
-            await self.send_context(thread_id, error=failure.get("message"))
+            # Завершение стороннего хода само по себе не доказывает сжатие.
+            failure = None
+            if method != "turn/completed":
+                self.compacting.discard(thread_id)
+                self.compaction_baselines.pop(thread_id, None)
+                if method in {"thread/closed", "thread/archived"}:
+                    failure = "Разговор закрыт. Сжатие не подтверждено."
+            await self.send_context(thread_id, error=failure)
         if method != "item/agentMessage/delta":
             self.save()
         if (

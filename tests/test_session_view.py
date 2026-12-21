@@ -7,6 +7,14 @@ def snapshot(view, **kwargs):
     )
 
 
+def test_unrelated_or_unidentified_last_turn_cannot_retire_a_failure():
+    view = SessionView()
+    view.observe("error", {"error_id": "a", "operation": "turn", "turn_id": "t"})
+    for item in ({"id": "b", "status": "completed"}, {"status": "completed"}, {"id": "t"}):
+        assert not view.reconcile_turns([item], view.revision)
+    assert "a" in view.failures
+
+
 def test_anonymous_failures_with_equal_codes_remain_separate():
     view = SessionView()
     for _ in range(2):

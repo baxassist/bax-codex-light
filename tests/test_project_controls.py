@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 from test_project import project_controller
 
 
@@ -124,6 +126,23 @@ async def test_manual_compact_is_exact_native_operation_and_cannot_repeat_while_
         )
         await owner.on_event({"method": "thread/compacted", "params": {"threadId": "a", "turnId": "t"}})
         assert not owner.compacting and owner.relay.frames[-1]["compacting"] is False
+
+
+async def test_input_during_compaction_waits_for_exact_completion(tmp_path):
+    async with project_controller(tmp_path) as (fake, owner):
+        await owner.select("a")
+        await owner.on_frame({"type": "session.compact", "session": "a", "expected_session": "a", "rid": "c"})
+        cid = str(uuid4())
+        frame = {"type": "run", "session": "a", "rid": cid, "client_id": cid, "text": "Дождаться сжатия"}
+        await owner.on_frame(frame)
+        await owner.on_frame(frame)
+        assert len(owner.sessions["a"].queue) == 1
+        assert not any(c["method"] in {"turn/start", "turn/steer"} for c in fake.calls)
+        await owner.on_event({"method": "thread/compacted", "params": {"threadId": "a", "turnId": "t"}})
+        history = [f for f in owner.relay.frames if f["type"] == "context.history"]
+        assert history[-1]["rid"] == "c" and history[-1]["compacting"] is False
+        assert sum(c["method"] == "turn/start" for c in fake.calls) == 1
+        assert not owner.sessions["a"].queue
 
 
 async def test_compact_rejects_native_busy_thread_without_interrupting_it(tmp_path):

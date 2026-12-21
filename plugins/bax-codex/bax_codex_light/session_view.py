@@ -5,6 +5,13 @@ from __future__ import annotations
 from copy import deepcopy
 from uuid import uuid4
 
+# Свойства профиля (run.next, attachments и т. п.) не являются командами.
+COMMANDS = frozenset(
+    "subscribe history run answer cancel sessions.list session.select session.rename session.close "
+    "session.status.get context.get session.compact model.get model.set permissions.get permissions.set "
+    "power.get power.set files.list files.read skills.list background.get background.stop".split()
+)
+
 
 class SessionView:
     def __init__(self):
@@ -49,7 +56,7 @@ class SessionView:
                     fields.get("turn_id")
                     and failure.get("turn_id") == fields["turn_id"]
                     and (
-                        failure.get("will_retry")
+                        failure.get("will_retry") is True
                         or (
                             failure.get("operation") == "turn"
                             and fields.get("turn_status") in {"completed", "interrupted"}
@@ -90,18 +97,17 @@ class SessionView:
         completed = {
             turn["id"]
             for turn in turns
-            if turn.get("status") in {"completed", "interrupted"} and not turn.get("error")
+            if isinstance(turn.get("id"), str)
+            and turn["id"].strip()
+            and turn.get("status") in {"completed", "interrupted"}
+            and not turn.get("error")
         }
         resolved = {
             identity
             for identity, failure in self.failures.items()
-            if (
-                failure.get("turn_id") in completed
-                or (
-                    turns and failure.get("operation") == "turn" and failure.get("turn_id") != turns[-1]["id"]
-                )
-            )
-            and self.failure_versions.get(identity, 0) <= baseline
+            if failure.get("turn_id") in completed
+            and identity in self.failure_versions
+            and self.failure_versions[identity] <= baseline
         }
         for identity in resolved:
             del self.failures[identity]
@@ -119,12 +125,12 @@ class SessionView:
         turn_id: str | None = None,
         force=False,
     ) -> dict | None:
-        actions = set(supports) - {"session.view", "history.done", "attachments", "run.next"}
+        actions = set(supports).intersection(COMMANDS)
         if state not in {"ready", "busy", "waiting"}:
             actions = set()
         if state != "ready":
             actions.discard("session.compact")
-        if state not in {"busy", "waiting"}:
+        if state not in {"busy", "waiting"} or not isinstance(turn_id, str) or not turn_id.strip():
             turn_id = None
         if not turn_id:
             actions.discard("cancel")
