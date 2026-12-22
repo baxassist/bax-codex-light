@@ -366,10 +366,10 @@ async def test_one_time_answer_never_auto_grants_or_remembers(tmp_path, verdict,
     await b.on_event(approval())
     assert not b.app.responses
     question_id = next(iter(b.questions))
-    await b.answer({"question_id": question_id, "verdict": verdict})
+    await b.answer({"question_id": question_id, "verdict": verdict, "remember": False})
     assert b.app.responses == [(123, {"decision": decision})]
     with pytest.raises(ValueError):
-        await b.answer({"question_id": question_id, "verdict": "allow"})
+        await b.answer({"question_id": question_id, "verdict": "allow", "remember": False})
 
 
 async def test_terminal_resolution_invalidates_phone_question(tmp_path):
@@ -386,7 +386,7 @@ async def test_terminal_resolution_invalidates_phone_question(tmp_path):
         }
     )
     with pytest.raises(ValueError):
-        await b.answer({"question_id": question_id, "verdict": "allow"})
+        await b.answer({"question_id": question_id, "verdict": "allow", "remember": False})
     assert not b.app.responses
 
 
@@ -424,10 +424,10 @@ async def test_multiple_questions_are_displayed_one_at_a_time(tmp_path):
     sent_questions = [f for f in b.relay.sent if f["type"] == "question"]
     assert len(sent_questions) == 1
     first, second = list(b.questions)
-    await b.answer({"question_id": first, "verdict": "choice", "option": "Да"})
+    await b.answer({"question_id": first, "verdict": "choice", "option": "Да", "remember": False})
     assert not b.app.responses
     assert b.relay.sent[-1]["text"] == "Второй?"
-    await b.answer({"question_id": second, "verdict": "choice", "option": "Нет"})
+    await b.answer({"question_id": second, "verdict": "choice", "option": "Нет", "remember": False})
     assert b.app.responses == [(42, {"answers": {"q1": {"answers": ["Да"]}, "q2": {"answers": ["Нет"]}}})]
 
 

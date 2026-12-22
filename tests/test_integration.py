@@ -150,7 +150,9 @@ async def test_relay_hmac_thread_history_run_and_live_answer(tmp_path):
             await until(lambda: any(f["type"] == "question" for f in mobile))
             qid = next(f["question_id"] for f in mobile if f["type"] == "question")
             await engine_socket[0].send(
-                json.dumps({"v": 1, "type": "answer", "question_id": qid, "verdict": "deny"})
+                json.dumps(
+                    {"v": 1, "type": "answer", "question_id": qid, "verdict": "deny", "remember": False}
+                )
             )
             await until(lambda: bool(fake.responses))
             assert fake.responses[-1] == {"id": 88, "result": {"decision": "decline"}}

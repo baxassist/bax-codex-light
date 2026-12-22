@@ -44,10 +44,23 @@ async def test_always_uses_exact_native_prefix_after_explicit_phone_choice(tmp_p
         await b.answer({"question_id": card["question_id"], "verdict": "allow", "remember": True})
 
 
+@pytest.mark.parametrize(
+    "change", [{"remember": False}, {"remember": 1}, {"remember_label": " "}, {"remember_label": None}]
+)
+async def test_removed_remember_scope_cannot_downgrade_to_one_time_grant(tmp_path, change):
+    b = bridge(tmp_path)
+    await b.on_event(prefix_request())
+    qid = next(iter(b.questions))
+    b.questions[qid]["card"].update(change)
+    with pytest.raises(ValueError):
+        await b.answer({"question_id": qid, "verdict": "allow", "remember": True})
+    assert not b.app.responses and qid in b.questions
+
+
 async def test_single_allow_does_not_apply_offered_persistent_rule(tmp_path):
     b = bridge(tmp_path)
     await b.on_event(prefix_request())
-    await b.answer({"question_id": next(iter(b.questions)), "verdict": "allow"})
+    await b.answer({"question_id": next(iter(b.questions)), "verdict": "allow", "remember": False})
     assert b.app.responses == [(123, {"decision": "accept"})]
 
 
@@ -59,7 +72,7 @@ async def test_missing_native_choice_cannot_be_added_by_phone(tmp_path, choices)
     await b.on_event(event)
     card = b.relay.sent[-1]
     assert not card["remember"] and not card["remember_label"]
-    with pytest.raises(ValueError, match="не предложил"):
+    with pytest.raises(ValueError, match="Нельзя сохранить разрешение"):
         await b.answer({"question_id": card["question_id"], "verdict": "allow", "remember": True})
     assert not b.app.responses
 

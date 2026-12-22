@@ -45,6 +45,7 @@ async def test_phone_grants_only_requested_access_for_current_turn(tmp_path, ver
         {
             "question_id": qid,
             "verdict": verdict,
+            "remember": False,
             "scope": "session",
             "permissions": {"fileSystem": {"write": ["/"]}},
         }
@@ -53,7 +54,28 @@ async def test_phone_grants_only_requested_access_for_current_turn(tmp_path, ver
         (88, {"permissions": event["params"]["permissions"] if verdict == "allow" else {}, "scope": "turn"})
     ]
     with pytest.raises(ValueError):
-        await b.answer({"question_id": qid, "verdict": "allow"})
+        await b.answer({"question_id": qid, "verdict": "allow", "remember": False})
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {},
+        {"remember": None},
+        {"remember": 0},
+        {"remember": "false"},
+        {"remember": False, "option": "unexpected"},
+        {"remember": False, "option": None},
+    ],
+)
+async def test_bad_scope_never_approves_a_permission(tmp_path, invalid):
+    b = bridge(tmp_path)
+    await b.on_event(access_request(tmp_path))
+    qid = next(iter(b.questions))
+    with pytest.raises(ValueError):
+        await b.answer({"question_id": qid, "verdict": "allow", **invalid})
+    assert qid in b.questions and not b.app.responses
+    assert not any(f["type"] == "question.resolved" for f in b.relay.sent)
 
 
 @pytest.mark.parametrize("foreign", ["thread", "turn"])
@@ -82,7 +104,7 @@ async def test_terminal_resolution_and_turn_completion_close_phone_card(tmp_path
         assert not b.questions
         assert any(f.get("question_id") == qid and f["type"] == "question.resolved" for f in b.relay.sent)
         with pytest.raises(ValueError):
-            await b.answer({"question_id": qid, "verdict": "allow"})
+            await b.answer({"question_id": qid, "verdict": "allow", "remember": False})
     assert not b.app.responses
 
 
@@ -92,7 +114,7 @@ async def test_late_answer_for_another_turn_cannot_grant_access(tmp_path):
     qid = next(iter(b.questions))
     b.turn_id = "new"
     with pytest.raises(ValueError, match="завершённому ходу"):
-        await b.answer({"question_id": qid, "verdict": "allow"})
+        await b.answer({"question_id": qid, "verdict": "allow", "remember": False})
     assert not b.app.responses
 
 
@@ -224,7 +246,7 @@ async def test_permission_reply_matches_native_0160_schema(tmp_path, native_appr
     jsonschema.validate(event["params"], native_approval_schemas["Params"])
     await b.on_event(event)
     qid = next(iter(b.questions))
-    await b.answer({"question_id": qid, "verdict": verdict})
+    await b.answer({"question_id": qid, "verdict": verdict, "remember": False})
     result = b.app.responses[-1][1]
     jsonschema.validate(result, native_approval_schemas["Response"])
     assert result["scope"] == "turn"
@@ -246,7 +268,7 @@ async def test_accepted_answer_publishes_current_question_view_once(tmp_path, re
     if remaining:
         await b.on_event(request(89))
     before = [f for f in b.relay.sent if f["type"] == "session.view"][-1]["view"]
-    await b.answer({"question_id": qid, "verdict": "allow"})
+    await b.answer({"question_id": qid, "verdict": "allow", "remember": False})
     views = [f["view"] for f in b.relay.sent if f["type"] == "session.view"]
     current = views[-1]
     assert current["revision"] > before["revision"]
@@ -271,7 +293,7 @@ async def test_accepted_answer_publishes_current_question_view_once(tmp_path, re
         == 1
     )
     with pytest.raises(ValueError):
-        await b.answer({"question_id": qid, "verdict": "allow"})
+        await b.answer({"question_id": qid, "verdict": "allow", "remember": False})
     assert len(b.app.responses) == 1
     assert [f["view"] for f in b.relay.sent if f["type"] == "session.view"] == views
     # Повторная подписка читает уже очищенный источник, не воскрешает отвеченную карточку.
@@ -295,7 +317,11 @@ async def test_rejected_answer_keeps_source_question_without_accepted_view(tmp_p
         b.app.respond = reject
     with pytest.raises((ValueError, RuntimeError)):
         await b.answer(
-            {"question_id": qid, "verdict": "invalid" if failure == "invalid-verdict" else "allow"}
+            {
+                "question_id": qid,
+                "verdict": "invalid" if failure == "invalid-verdict" else "allow",
+                "remember": False,
+            }
         )
     assert qid in b.questions and 88 in b.requests
     assert b.relay.sent == before

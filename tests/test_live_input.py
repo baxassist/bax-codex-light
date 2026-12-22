@@ -150,7 +150,7 @@ async def test_late_async_reply_waits_but_does_not_block_new_live_comment(tmp_pa
         {"id": "old-question", "questions": [{"title": "Старый вопрос?"}]}, "previous-turn"
     )
     qid = next(iter(b.questions))
-    await b.answer({"question_id": qid, "verdict": "choice", "option": "Ответ позже"})
+    await b.answer({"question_id": qid, "verdict": "choice", "option": "Ответ позже", "remember": False})
     assert len(b.queue) == 1
     await b.on_frame({"client_id": str(uuid4()), "type": "run", "text": "Комментарий к текущей задаче"})
     assert [call[1] for call in steers] == ["previous-turn", "current-turn"]

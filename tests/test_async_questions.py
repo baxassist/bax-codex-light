@@ -52,7 +52,9 @@ async def test_async_question_buttons_and_reply_use_exact_conversation(tmp_path,
                 assert qid in bridge.questions
                 fake.state = "idle"
                 bridge.state = "ready"
-            await bridge.on_frame({"type": "answer", "question_id": qid, "verdict": "choice", "option": "Да"})
+            await bridge.on_frame(
+                {"type": "answer", "question_id": qid, "verdict": "choice", "option": "Да", "remember": False}
+            )
             method = "turn/start" if completed else "turn/steer"
             sent = [call for call in fake.calls if call["method"] in {"turn/start", "turn/steer"}]
             assert len(sent) == 1 and sent[0]["method"] == method
@@ -100,14 +102,20 @@ async def test_mixed_async_questions_keep_freeform_and_submit_all_answers(tmp_pa
             await until(lambda: len(bridge.questions) == 2)
             first, second = list(bridge.questions)
             await bridge.on_frame(
-                {"type": "answer", "question_id": first, "verdict": "choice", "option": "Проверить"}
+                {
+                    "type": "answer",
+                    "question_id": first,
+                    "verdict": "choice",
+                    "option": "Проверить",
+                    "remember": False,
+                }
             )
             assert not any(call["method"] in {"turn/start", "turn/steer"} for call in fake.calls)
             card = bridge.relay.sent[-1]
             assert card["kind"] == "choice" and card["options"] == []
             assert card["allow_custom_answer"] is True and card["text"] == "Как назвать проект?"
             with pytest.raises(ValueError, match="Нужен текст ответа"):
-                await bridge.answer({"question_id": second, "verdict": "allow"})
+                await bridge.answer({"question_id": second, "verdict": "allow", "remember": False})
             assert second in bridge.questions
             if completed:
                 await bridge.on_event(
@@ -118,7 +126,13 @@ async def test_mixed_async_questions_keep_freeform_and_submit_all_answers(tmp_pa
                 )
                 fake.state = "idle"
                 bridge.state = "ready"
-            answer = {"type": "answer", "question_id": second, "verdict": "choice", "option": "Бакс"}
+            answer = {
+                "type": "answer",
+                "question_id": second,
+                "verdict": "choice",
+                "option": "Бакс",
+                "remember": False,
+            }
             await bridge.on_frame(answer)
             await bridge.on_frame(answer)
             sent = [call for call in fake.calls if call["method"] in {"turn/start", "turn/steer"}]
@@ -190,7 +204,7 @@ async def test_uncertain_async_answer_is_not_sent_twice(tmp_path):
         {"id": "question", "questions": [{"title": "Проверка?", "options": ["Да", "Нет"]}]}, "turn"
     )
     qid = next(iter(bridge.questions))
-    frame = {"type": "answer", "question_id": qid, "verdict": "choice", "option": "Да"}
+    frame = {"type": "answer", "question_id": qid, "verdict": "choice", "option": "Да", "remember": False}
     await bridge.on_frame(frame)
     await bridge.on_frame(frame)
     assert len(calls) == 1 and not bridge.queue
@@ -207,13 +221,13 @@ async def test_uncertain_async_answer_is_not_sent_twice(tmp_path):
 
 
 @pytest.mark.parametrize("structured", [True, False])
-async def test_console_answer_closes_exact_async_card_without_resending_it(tmp_path, structured):
+async def test_console_text_never_closes_a_question_without_its_id(tmp_path, structured):
     from conftest import entry
     from test_bridge import bridge as make_bridge
 
     bridge = make_bridge(tmp_path)
     await bridge.async_questions(
-        {"id": "issuer", "questions": [{"title": "Пришли Issuer ID"}, {"title": "Путь APNs?"}]}, "turn"
+        {"id": "issuer", "questions": [{"title": "Пришли Issuer ID"}, {"title": "Пришли Issuer ID"}]}, "turn"
     )
     first, second = list(bridge.questions)
     text = "Пришли Issuer ID\nОтвет: already-received" if structured else "Issuer ID: already-received"
@@ -227,10 +241,10 @@ async def test_console_answer_closes_exact_async_card_without_resending_it(tmp_p
             },
         }
     )
-    if not structured:
-        assert first in bridge.questions  # Свободный ответ требует понимания модели, не эвристики.
-        assert bridge.status()["async_questions"][0] == {"question_id": first, "text": "Пришли Issuer ID"}
-        assert (await bridge.resolve_question(first))["resolved"]
+    assert set(bridge.questions) == {first, second}
+    assert not any(f["type"] == "question.resolved" for f in bridge.relay.sent)
+    assert bridge.status()["async_questions"][0] == {"question_id": first, "text": "Пришли Issuer ID"}
+    assert (await bridge.resolve_question(first))["resolved"]
     assert first not in bridge.questions and second in bridge.questions
     assert any(f["type"] == "question.resolved" and f["question_id"] == first for f in bridge.relay.sent)
     assert bridge.relay.sent[-1]["type"] in {"question", "message"}
@@ -251,7 +265,6 @@ async def test_local_resolution_cannot_clear_permission_or_another_conversation(
     permission_id = next(q for q in bridge.questions if q != async_id)
     with pytest.raises(ValueError, match="разрешения"):
         await bridge.resolve_question(permission_id)
-    await bridge.resolve_structured_answers("Никаких ответов пока нет")
     assert set(bridge.questions) == {async_id, permission_id}
     assert not bridge.app.responses
 
@@ -262,5 +275,5 @@ async def test_phone_answer_is_broadcast_as_resolved_to_other_devices(tmp_path):
     bridge = make_bridge(tmp_path)
     await bridge.async_questions({"id": "q", "questions": [{"title": "Готово?"}]}, "turn")
     qid = next(iter(bridge.questions))
-    await bridge.answer({"question_id": qid, "verdict": "choice", "option": "Да"})
+    await bridge.answer({"question_id": qid, "verdict": "choice", "option": "Да", "remember": False})
     assert any(f["type"] == "question.resolved" and f["question_id"] == qid for f in bridge.relay.sent)

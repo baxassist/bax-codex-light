@@ -33,10 +33,10 @@ async def test_native_choice_respects_other_flag_and_0160_wire_schema(
     option = "Сначала проверить журнал"
     if not is_other:
         with pytest.raises(ValueError, match="предложенных вариантов"):
-            await b.answer({"question_id": qid, "verdict": "choice", "option": option})
+            await b.answer({"question_id": qid, "verdict": "choice", "option": option, "remember": False})
         assert qid in b.questions and not b.app.responses
         option = "Исправить"
-    await b.answer({"question_id": qid, "verdict": "choice", "option": option})
+    await b.answer({"question_id": qid, "verdict": "choice", "option": option, "remember": False})
     request_id, response = b.app.responses[-1]
     assert request_id == 42 and response == {"answers": {"next": {"answers": [option]}}}
     jsonschema.validate(response, schemas["Response"])
@@ -59,5 +59,5 @@ async def test_native_question_without_options_accepts_text(tmp_path):
     )
     qid = next(iter(b.questions))
     assert b.relay.sent[-1]["allow_custom_answer"] is True
-    await b.answer({"question_id": qid, "verdict": "choice", "option": "Бакс"})
+    await b.answer({"question_id": qid, "verdict": "choice", "option": "Бакс", "remember": False})
     assert b.app.responses == [(43, {"answers": {"name": {"answers": ["Бакс"]}}})]

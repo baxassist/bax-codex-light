@@ -7,7 +7,6 @@ import contextlib
 import hashlib
 import json
 import logging
-import re
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -22,7 +21,7 @@ from .errors import failure_fields, safe_message
 from .history import History, message_id, message_key, render, stopped_entry, submission_key
 from .preferences import Preferences
 from .registry import Registration, Registry
-from .session_view import SessionView
+from .session_view import SessionView, validate_answer
 from .tracing import command_context, valid_parent
 
 log = logging.getLogger(__name__)
@@ -1092,7 +1091,6 @@ class Bridge:
                     await self.resolve_turn_retry(params["turnId"])
                 item_id = submission_key(item)
                 if item.get("type") == "userMessage":
-                    await self.resolve_structured_answers(view[1])
                     self.history.recorded.add(item_id)
                     pending = self.outbox.get(item_id)
                     if pending and pending.request_id:
@@ -1290,9 +1288,9 @@ class Bridge:
             "question_ids": [],
             "titles": {},
         }
-        for index, question in enumerate(questions):
+        for question in questions:
             qid = str(uuid4())
-            field_id = str(index)
+            field_id = qid
             self.requests[request_id]["question_ids"].append(qid)
             self.requests[request_id]["titles"][field_id] = question["title"]
             self.questions[qid] = {
@@ -1344,27 +1342,23 @@ class Bridge:
         await self.show_question()
         return {"question_id": question_id, "resolved": True}
 
-    async def resolve_structured_answers(self, text: str) -> None:
-        # Структурированный ответ из консоли однозначно называет вопрос. Свободный
-        # текст не угадываем: модель закрывает конкретную карточку через MCP.
-        text = "\n".join(line.removeprefix("> ").strip() for line in text.splitlines())
-        for question in self.async_question_details():
-            title = question["text"].strip()
-            if re.search(r"(?m)^" + re.escape(title) + r"\s*\nОтвет:\s*\S", text):
-                await self.resolve_question(question["question_id"])
-
     async def answer(self, frame: dict) -> None:
         qid = frame.get("question_id")
-        question = self.questions.get(qid)
+        question = self.questions.get(qid) if isinstance(qid, str) else None
         if question is None:
             raise ValueError("Вопрос уже решён или относится к другой сессии")
         request_id = question["request_id"]
         request = self.requests[request_id]
-        remember = frame.get("remember", False)
-        if not isinstance(remember, bool):
-            raise ValueError("Нужен логический признак сохранения разрешения")
-        if remember and (frame.get("verdict") != "allow" or not request.get("remembered")):
-            raise ValueError("Codex не предложил сохранение разрешения для этого запроса")
+        card = question["card"]
+        label = card.get("remember_label")
+        validate_answer(
+            frame,
+            card["kind"],
+            can_remember=request.get("remembered") is not None
+            and card.get("remember") is True
+            and isinstance(label, str)
+            and bool(label.strip()),
+        )
         if (
             request["method"] != "agentMessage/asyncQuestion"
             and self.turn_id
@@ -1382,9 +1376,7 @@ class Bridge:
                     "Аккаунт Codex изменился во время ответа на вопрос. Вернитесь в него."
                 )
         if request["method"] in {"item/tool/requestUserInput", "agentMessage/asyncQuestion"}:
-            option = frame.get("option")
-            if frame.get("verdict") != "choice" or not isinstance(option, str) or not option.strip():
-                raise ValueError("Нужен текст ответа на вопрос")
+            option = frame["option"]
             if not question["card"]["allow_custom_answer"] and option not in question["card"]["options"]:
                 raise ValueError("Выберите один из предложенных вариантов")
             request["answers"][question["field_id"]] = {"answers": [option]}
@@ -1395,10 +1387,8 @@ class Bridge:
                 return
             result = {"answers": request["answers"]}
         else:
-            verdict = frame.get("verdict")
-            if verdict not in {"allow", "deny"}:
-                raise ValueError("Нужен verdict allow или deny")
-            if remember:
+            verdict = frame["verdict"]
+            if frame["remember"]:
                 result = request["remembered"].response
             elif request["method"] == "item/permissions/requestApproval":
                 result = {

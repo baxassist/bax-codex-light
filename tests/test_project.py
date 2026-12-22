@@ -484,9 +484,13 @@ async def test_background_deltas_and_answers_keep_exact_session(tmp_path):
         )
         await until(lambda: bool(a.questions))
         qid = next(iter(a.questions))
-        await owner.on_frame({"type": "answer", "session": "b", "question_id": qid, "verdict": "allow"})
+        await owner.on_frame(
+            {"type": "answer", "session": "b", "question_id": qid, "verdict": "allow", "remember": False}
+        )
         assert not fake.responses and qid in a.questions
-        await owner.on_frame({"type": "answer", "session": "a", "question_id": qid, "verdict": "allow"})
+        await owner.on_frame(
+            {"type": "answer", "session": "a", "question_id": qid, "verdict": "allow", "remember": False}
+        )
         await until(lambda: bool(fake.responses))
         assert fake.responses[-1] == {"id": 42, "result": {"decision": "accept"}}
         assert owner.selected == "b" and not a.questions

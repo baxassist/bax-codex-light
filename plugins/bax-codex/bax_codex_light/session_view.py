@@ -13,6 +13,27 @@ COMMANDS = frozenset(
 )
 
 
+def validate_answer(frame: dict, kind: str, *, can_remember: bool = False) -> None:
+    """Проверить намерение до обращения к SDK или возврата прежней квитанции."""
+    identity = frame.get("question_id")
+    if not isinstance(identity, str) or not identity.strip():
+        raise ValueError("Нужен ID вопроса")
+    remember = frame.get("remember")
+    if not isinstance(remember, bool):
+        raise ValueError("Нужен логический признак сохранения разрешения")
+    verdict, option = frame.get("verdict"), frame.get("option")
+    if kind == "choice":
+        if verdict != "choice" or not isinstance(option, str) or not option.strip() or remember:
+            raise ValueError("Нужен текст ответа на вопрос без сохранения разрешения")
+    elif kind == "permission":
+        if verdict not in ("allow", "deny") or ("option" in frame and option != ""):
+            raise ValueError("Нужно разрешить или запретить действие без текстового ответа")
+        if remember and (verdict != "allow" or can_remember is not True):
+            raise ValueError("Нельзя сохранить разрешение для этого запроса")
+    else:
+        raise ValueError("Неизвестный вид вопроса")
+
+
 class SessionView:
     def __init__(self):
         self.epoch = str(uuid4())
