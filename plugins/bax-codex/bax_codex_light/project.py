@@ -551,7 +551,7 @@ class ProjectController:
             "session.changed",
             session=self.selected,
             title=session_title(thread),
-            rid=rid,
+            **({"rid": rid} if rid is not None else {}),
         )
         await self.send(
             "status",
@@ -694,8 +694,14 @@ class ProjectController:
                     await self.send("history.done", session=selected)
                 await self.send_sessions()
             elif kind == "sessions.list":
+                if type(frame.get("archived")) is not bool:
+                    raise ValueError("Не указан вид списка сессий")
+                # Старые клиенты запрашивают самостоятельный снимок без rid.
+                for key in ("cursor", "rid"):
+                    if key in frame and (not isinstance(frame[key], str) or not frame[key].strip()):
+                        raise ValueError("Некорректный адрес страницы сессий")
                 await self.send_sessions(
-                    archived=frame.get("archived") is True, cursor=frame.get("cursor"), rid=frame.get("rid")
+                    archived=frame["archived"], cursor=frame.get("cursor"), rid=frame.get("rid")
                 )
             elif kind in {"session.select", "session.close", "session.rename"}:
                 async with self.lock:
@@ -909,16 +915,17 @@ class ProjectController:
                     error_details={**failure, "session": frame.get("session")},
                 )
                 return
-            await self.send(
-                "error",
-                **failure_fields(
-                    "session_command_failed",
-                    error,
-                    operation=str(frame.get("type") or "command"),
-                    rid=frame.get("rid"),
-                ),
-                session=frame.get("session"),
+            failure = failure_fields(
+                "session_command_failed",
+                error,
+                operation=str(frame.get("type") or "command"),
+                rid=frame.get("rid"),
             )
+            if not isinstance(failure.get("rid"), str) or not failure["rid"].strip():
+                failure.pop("rid", None)
+            if isinstance(frame.get("session"), str):
+                failure["session"] = frame["session"]
+            await self.send("error", **failure)
 
     async def send_context(self, thread_id: str, rid=None, error=None) -> None:
         request = self.compaction_requests.get(thread_id)

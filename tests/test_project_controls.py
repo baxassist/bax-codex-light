@@ -61,9 +61,42 @@ async def test_project_read_responses_keep_request_identity(tmp_path):
             ("sessions.list", "sessions"),
             ("background.get", "background"),
         ]:
-            await owner.on_frame({"type": op, "rid": op, "path": "missing.txt"})
+            fields = {"archived": False} if op == "sessions.list" else {"path": "missing.txt"}
+            await owner.on_frame({"type": op, "rid": op, **fields})
             assert owner.relay.frames[-1]["type"] == reply
             assert owner.relay.frames[-1]["rid"] == op
+
+
+async def test_catalog_page_and_refusal_keep_request_without_imaginary_session(tmp_path):
+    async with project_controller(tmp_path) as (fake, owner):
+        fake.archived.add("b")
+        await owner.publish_selection()
+        selected = next(f for f in owner.relay.frames if f["type"] == "session.changed")
+        assert "rid" not in selected
+        await owner.send_sessions()
+        assert "rid" not in owner.relay.frames[-1]
+        for archived, cursor in [(False, None), (True, None), (True, "next")]:
+            request = {"type": "sessions.list", "archived": archived, "rid": str(uuid4())}
+            if cursor:
+                request["cursor"] = cursor
+            await owner.on_frame(request)
+            page = owner.relay.frames[-1]
+            assert page["type"] == "sessions" and page["rid"] == request["rid"]
+            assert page["archived"] is archived and page["append"] is bool(cursor)
+            assert [row["session"] for row in page["items"]] == (["b"] if archived else ["a"])
+            assert fake.calls[-1]["params"].get("cursor") == cursor
+        start = len(fake.calls)
+        for fields in [{}, {"archived": 0}, {"archived": None}, {"archived": True, "cursor": " "}]:
+            rid = str(uuid4())
+            await owner.on_frame({"type": "sessions.list", "rid": rid, **fields})
+            assert owner.relay.frames[-1]["type"] == "error" and owner.relay.frames[-1]["rid"] == rid
+        assert len(fake.calls) == start
+        await owner.app.close()
+        rid = str(uuid4())
+        await owner.on_frame({"type": "sessions.list", "rid": rid, "archived": False})
+        refusal = owner.relay.frames[-1]
+        assert refusal["type"] == "error" and refusal["operation"] == "sessions.list"
+        assert refusal["rid"] == rid and "session" not in refusal
 
 
 async def test_background_stop_keeps_original_session_after_selection_changes(tmp_path):

@@ -339,7 +339,7 @@ async def test_switch_keeps_active_thread_queue_and_questions(tmp_path):
         assert owner.selected == "b"
         assert a.state == "busy" and list(a.queue) == [("pending", "Сообщение для a")]
         assert "qa" in a.questions and not owner.sessions["b"].questions
-        await owner.on_frame({"type": "sessions.list", "rid": "list"})
+        await owner.on_frame({"type": "sessions.list", "rid": "list", "archived": False})
         rows = owner.relay.frames[-1]["items"]
         assert next(row for row in rows if row["session"] == "a")["turn_id"] == "turn-a"
         assert all("entries" not in row for row in rows)
