@@ -3,6 +3,36 @@ from uuid import uuid4
 from test_project import project_controller
 
 
+async def test_incomplete_session_commands_cannot_change_native_state(tmp_path):
+    async with project_controller(tmp_path) as (fake, owner):
+        await owner.select("a")
+        before = len(fake.calls)
+        for kind in ("session.select", "session.close", "session.rename"):
+            request = {
+                "type": kind,
+                "session": "b",
+                "expected_session": "a",
+                "title": "Имя",
+                "archived": False,
+            }
+            for rid in (None, " ", 1, []):
+                await owner.on_frame({**request, "rid": rid})
+                error = owner.relay.frames[-1]
+                assert error["type"] == "error" and error["operation"] == kind and error["session"] == "b"
+                assert "rid" not in error
+            for archived in (0, "false", None):
+                await owner.on_frame({**request, "rid": str(uuid4()), "archived": archived})
+                assert owner.relay.frames[-1]["type"] == "error"
+        for fields in ({}, {"archived": True}):
+            rid = str(uuid4())
+            await owner.on_frame(
+                {"type": "session.select", "session": "new", "expected_session": "a", "rid": rid, **fields}
+            )
+            error = owner.relay.frames[-1]
+            assert error["type"] == "error" and error["session"] == "new" and error["rid"] == rid
+        assert owner.selected == "a" and len(fake.calls) == before
+
+
 async def test_rename_targets_exact_session_without_selecting_or_changing_permissions(tmp_path):
     async with project_controller(tmp_path) as (fake, owner):
         await owner.select("a")
@@ -24,11 +54,25 @@ async def test_rename_targets_exact_session_without_selecting_or_changing_permis
             call["method"] in {"turn/start", "turn/interrupt", "thread/start"} for call in fake.calls
         )
         count = sum(call["method"] == "thread/name/set" for call in fake.calls)
-        for target, expected, title in [("foreign", "a", "Чужой"), ("b", "old", "Поздно"), ("b", "a", "\n")]:
+        for target, expected, title in [
+            ("foreign", "a", "Чужой"),
+            ("b", "old", "Поздно"),
+            ("b", "a", "\n"),
+            ("b", "a", "имя\x7f"),
+        ]:
+            rid = str(uuid4())
             await owner.on_frame(
-                {"type": "session.rename", "session": target, "expected_session": expected, "title": title}
+                {
+                    "type": "session.rename",
+                    "session": target,
+                    "expected_session": expected,
+                    "title": title,
+                    "rid": rid,
+                }
             )
-            assert owner.relay.frames[-1]["type"] == "error"
+            error = owner.relay.frames[-1]
+            assert error["type"] == "error" and error["session"] == target and error["rid"] == rid
+            assert error["operation"] == "session.rename"
         assert sum(call["method"] == "thread/name/set" for call in fake.calls) == count
 
 

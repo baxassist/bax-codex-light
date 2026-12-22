@@ -708,8 +708,16 @@ class ProjectController:
                     if frame.get("expected_session") != self.selected:
                         raise ValueError("Выбранная сессия изменилась; обновите список и повторите действие")
                     target = frame.get("session")
-                    if not isinstance(target, str) or not target:
+                    if not isinstance(target, str) or not target.strip():
                         raise ValueError("Нужен точный ID сессии")
+                    if not isinstance(frame.get("rid"), str) or not frame["rid"].strip():
+                        raise ValueError("Нужен идентификатор запроса сессии")
+                    if (kind == "session.select" or "archived" in frame) and type(
+                        frame.get("archived")
+                    ) is not bool:
+                        raise ValueError("Нужен логический признак архива")
+                    if target == "new" and (kind != "session.select" or frame["archived"]):
+                        raise ValueError("Нельзя использовать создание вместо ID сессии")
                     if kind == "session.select":
                         await self.select(
                             target,
@@ -722,7 +730,9 @@ class ProjectController:
                         if (
                             not isinstance(name, str)
                             or not 1 <= len(name.strip()) <= 100
-                            or any(ord(ch) < 32 for ch in name)
+                            or any(
+                                ord(ch) < 32 or 127 <= ord(ch) <= 159 or ch in "\u2028\u2029" for ch in name
+                            )
                         ):
                             raise ValueError("Название сессии должно содержать от 1 до 100 символов")
                         await self.app.rename_thread(target, self.project, name.strip())

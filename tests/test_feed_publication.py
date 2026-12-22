@@ -85,7 +85,14 @@ async def test_user_prompt_is_only_in_new_thread_start_and_can_be_changed_or_dis
         fake.calls.clear()
         prompt = "Публикуй только Apple-сборки с версией и номером"
         await owner.on_frame(
-            {"type": "session.select", "session": "new", "expected_session": "a", "feed_prompt": prompt}
+            {
+                "type": "session.select",
+                "session": "new",
+                "expected_session": "a",
+                "archived": False,
+                "rid": "create",
+                "feed_prompt": prompt,
+            }
         )
         starts = [c for c in fake.calls if c["method"] == "thread/start"]
         assert len(starts) == 1
@@ -100,12 +107,21 @@ async def test_user_prompt_is_only_in_new_thread_start_and_can_be_changed_or_dis
                 "type": "session.select",
                 "session": "a",
                 "expected_session": first,
+                "archived": False,
+                "rid": "return",
                 "feed_prompt": "не вставлять",
             }
         )
         assert not any(c["method"] == "thread/start" for c in fake.calls)
         await owner.on_frame(
-            {"type": "session.select", "session": "new", "expected_session": "a", "feed_prompt": ""}
+            {
+                "type": "session.select",
+                "session": "new",
+                "expected_session": "a",
+                "archived": False,
+                "rid": "empty",
+                "feed_prompt": "",
+            }
         )
         start = next(c for c in fake.calls if c["method"] == "thread/start")
         assert "developerInstructions" not in start["params"]

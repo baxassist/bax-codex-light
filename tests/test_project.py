@@ -335,7 +335,15 @@ async def test_switch_keeps_active_thread_queue_and_questions(tmp_path):
         a.queue.append(("pending", "Сообщение для a"))
         a.outbox["pending"] = Submission("Сообщение для a")
         a.questions["qa"] = {"request_id": 1, "card": {"question_id": "qa", "text": "Разрешение a"}}
-        await owner.on_frame({"type": "session.select", "session": "b", "expected_session": "a"})
+        await owner.on_frame(
+            {
+                "type": "session.select",
+                "session": "b",
+                "expected_session": "a",
+                "archived": False,
+                "rid": "select-b",
+            }
+        )
         assert owner.selected == "b"
         assert a.state == "busy" and list(a.queue) == [("pending", "Сообщение для a")]
         assert "qa" in a.questions and not owner.sessions["b"].questions
@@ -354,7 +362,13 @@ async def test_fork_owned_by_another_process_preserves_selection_and_reports_con
         owner.relay.frames.clear()
         start = len(fake.calls)
         await owner.on_frame(
-            {"type": "session.select", "session": "b", "expected_session": "a", "rid": "fork-select"}
+            {
+                "type": "session.select",
+                "session": "b",
+                "expected_session": "a",
+                "archived": False,
+                "rid": "fork-select",
+            }
         )
         failure = next(frame for frame in owner.relay.frames if frame["type"] == "error")
         assert failure["category"] == "conflict"
@@ -500,7 +514,15 @@ async def test_new_thread_inherits_actual_settings_and_leaves_background_running
     async with project_controller(tmp_path) as (fake, owner):
         await owner.select("a")
         fake.threads["a"]["status"] = {"type": "active", "activeFlags": []}
-        await owner.on_frame({"type": "session.select", "session": "new", "expected_session": "a"})
+        await owner.on_frame(
+            {
+                "type": "session.select",
+                "session": "new",
+                "expected_session": "a",
+                "archived": False,
+                "rid": "create",
+            }
+        )
         assert owner.selected == "new-1" and owner.sessions["a"].state == "busy"
         params = next(c["params"] for c in fake.calls if c["method"] == "thread/start")
         assert params["model"] == "chosen-model" and params["approvalsReviewer"] == "auto_review"
@@ -520,7 +542,16 @@ async def test_new_thread_refuses_changed_settings_without_submitting_task(tmp_p
     async with project_controller(tmp_path) as (fake, owner):
         await owner.select("a")
         fake.mismatch_model = True
-        await owner.on_frame({"type": "session.select", "session": "new", "expected_session": "a"})
+        await owner.on_frame(
+            {
+                "type": "session.select",
+                "session": "new",
+                "expected_session": "a",
+                "archived": False,
+                "rid": "mismatch",
+            }
+        )
+        assert owner.relay.frames[-1]["session"] == "new" and owner.relay.frames[-1]["rid"] == "mismatch"
         assert owner.selected == "a"
         assert owner.relay.frames[-1]["type"] == "error"
         assert not any(c["method"] == "turn/start" for c in fake.calls)
@@ -533,7 +564,13 @@ async def test_new_thread_save_failure_keeps_previous_selection_and_work(tmp_pat
         fake.threads["a"]["status"] = {"type": "active", "activeFlags": []}
         fake.name_error = True
         await owner.on_frame(
-            {"type": "session.select", "session": "new", "expected_session": "a", "rid": "new"}
+            {
+                "type": "session.select",
+                "session": "new",
+                "expected_session": "a",
+                "archived": False,
+                "rid": "new",
+            }
         )
         assert owner.selected == "a" and owner.sessions["a"].state == "busy"
         assert owner.relay.frames[-1]["type"] == "error"
@@ -589,7 +626,15 @@ async def test_stale_run_and_switch_do_not_retarget_messages(tmp_path):
         await owner.on_frame(
             {"client_id": str(uuid4()), "type": "run", "session": "a", "text": "старый экран"}
         )
-        await owner.on_frame({"type": "session.select", "expected_session": "a", "session": "new"})
+        await owner.on_frame(
+            {
+                "type": "session.select",
+                "expected_session": "a",
+                "session": "new",
+                "archived": False,
+                "rid": "stale",
+            }
+        )
         assert owner.selected == "b"
         assert not any(c["method"] in {"turn/start", "thread/start"} for c in fake.calls)
 
@@ -598,7 +643,9 @@ async def test_foreign_project_cannot_be_selected_or_closed(tmp_path):
     async with project_controller(tmp_path) as (fake, owner):
         await owner.select("a")
         for kind in ("session.select", "session.close"):
-            await owner.on_frame({"type": kind, "session": "foreign", "expected_session": "a"})
+            await owner.on_frame(
+                {"type": kind, "session": "foreign", "expected_session": "a", "rid": kind, "archived": False}
+            )
         assert owner.selected == "a"
         assert not any(c["method"] == "thread/archive" for c in fake.calls)
         await owner.send_sessions()
@@ -611,13 +658,25 @@ async def test_close_archives_idle_thread_and_restore_reads_history(tmp_path):
         await owner.send_sessions()
         rows = owner.relay.frames[-1]["items"]
         assert next(r for r in rows if r["session"] == "a")["can_archive"] is True
-        await owner.on_frame({"type": "session.close", "session": "a", "expected_session": "a"})
+        await owner.on_frame(
+            {"type": "session.close", "session": "a", "expected_session": "a", "rid": "close"}
+        )
+        assert any(
+            f["type"] == "session.changed" and f.get("rid") == "close" and f["session"] == ""
+            for f in owner.relay.frames
+        )
         assert owner.selected == "" and "a" in fake.archived and owner.relay.connected
         await owner.send_sessions(archived=True)
         assert owner.relay.frames[-1]["items"][0]["archived"] is True
         assert owner.relay.frames[-1]["items"][0]["can_archive"] is False
         await owner.on_frame(
-            {"type": "session.select", "session": "a", "archived": True, "expected_session": ""}
+            {
+                "type": "session.select",
+                "session": "a",
+                "archived": True,
+                "expected_session": "",
+                "rid": "restore",
+            }
         )
         assert owner.selected == "a" and "a" not in fake.archived
         assert any(f.get("text") == "История a" and f.get("session") == "a" for f in owner.relay.frames)
@@ -639,7 +698,12 @@ async def test_close_does_not_discard_background_work(tmp_path, pending):
         await owner.send_sessions()
         rows = owner.relay.frames[-1]["items"]
         assert next(r for r in rows if r["session"] == "a")["can_archive"] is False
-        await owner.on_frame({"type": "session.close", "session": "a", "expected_session": "a"})
+        await owner.on_frame(
+            {"type": "session.close", "session": "a", "expected_session": "a", "rid": "busy"}
+        )
+        assert (
+            owner.relay.frames[-1]["operation"] == "session.close" and owner.relay.frames[-1]["rid"] == "busy"
+        )
         assert owner.selected == "a" and "a" not in fake.archived
 
 
