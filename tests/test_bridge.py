@@ -87,6 +87,44 @@ def bridge(tmp_path):
     return result
 
 
+@pytest.mark.parametrize(
+    "item,label",
+    [
+        (
+            {"type": "commandExecution", "command": "git diff -- private-value"},
+            "Выполняет команду · git diff",
+        ),
+        ({"type": "commandExecution", "command": "private-value"}, "Выполняет команду"),
+        ({"type": "fileChange", "changes": [{"path": "/private-value/main.py"}]}, "Изменяет файл · main.py"),
+        ({"type": "fileChange", "changes": [{"path": "/private-value/.env"}]}, "Изменяет файл"),
+        ({"type": "webSearch", "query": "private-value"}, "Ищет в интернете"),
+        (
+            {"type": "mcpToolCall", "tool": "private-value", "server": "private-value"},
+            "Использует инструмент",
+        ),
+        ({"type": "dynamicToolCall", "tool": "private-value"}, "Использует инструмент"),
+        ({"type": "reasoning", "text": "private-value"}, "Обдумывает ответ"),
+    ],
+)
+async def test_step_is_safe_and_stable_in_live_and_history(tmp_path, item, label):
+    b = bridge(tmp_path)
+    item = {**item, "id": "step", "aggregatedOutput": "private-value"}
+    params = {"threadId": "current", "turnId": "turn", "item": item}
+    for method in ("item/started", "item/completed"):
+        await b.on_event({"method": method, "params": params})
+    live = [f for f in b.relay.sent if f["type"] == "message"]
+    assert [row["text"] for row in live] == [label, label]
+    assert "private-value" not in str(b.relay.sent)
+    b.relay.sent.clear()
+    b.app.history_items = [{"turnId": "turn", "item": item}]
+    await b.on_frame({"type": "subscribe", "rid": "history", "view_protocol": 1})
+    (step,) = [f for f in b.relay.sent if f["type"] == "message"]
+    assert step["kind"] == "steps" and step["text"] == label
+    assert step["message_id"] == live[0]["message_id"] == live[1]["message_id"]
+    assert any(f["type"] == "history.done" for f in b.relay.sent)
+    assert "private-value" not in str(b.relay.sent)
+
+
 async def test_opted_in_history_contains_final_control_snapshot_and_reconciles_native_success(tmp_path):
     b = bridge(tmp_path)
     b.state = "ready"

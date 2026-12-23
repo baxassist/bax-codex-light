@@ -200,7 +200,8 @@ async def test_live_anchor_and_folded_steps_can_page_without_registered_boundary
     boundary = history.live_id("tool2", "turn")
     history.live_id("new", "turn")
     rows = await history.page(boundary, limit=1)
-    assert [row["text"] for row in rows] == ["Старый вопрос", "Команда"]
+    assert [row["text"] for row in rows] == ["Старый вопрос", "Выполняет команду"]
+    assert rows[-1]["kind"] == "steps" and rows[-1]["count"] == 1
     assert all(row["id"] < boundary for row in rows)
     assert await history.page(rows[0]["id"], limit=1) == []
     with pytest.raises(ValueError, match="Неизвестный курсор"):

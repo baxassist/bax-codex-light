@@ -2,15 +2,72 @@
 
 from __future__ import annotations
 
+import re
 from copy import deepcopy
 from uuid import uuid4
 
 # Свойства профиля (run.next, attachments и т. п.) не являются командами.
 COMMANDS = frozenset(
-    "subscribe history run answer cancel sessions.list session.select session.rename session.close "
-    "session.status.get context.get session.compact model.get model.set permissions.get permissions.set "
-    "power.get power.set files.list files.read skills.list background.get background.stop".split()
+    (
+        "subscribe",
+        "history",
+        "run",
+        "answer",
+        "cancel",
+        "sessions.list",
+        "session.select",
+        "session.rename",
+        "session.close",
+        "session.status.get",
+        "context.get",
+        "session.compact",
+        "model.get",
+        "model.set",
+        "permissions.get",
+        "permissions.set",
+        "power.get",
+        "power.set",
+        "files.list",
+        "files.read",
+        "skills.list",
+        "background.get",
+        "background.stop",
+    )
 )
+
+
+# Те же ограничения на детали, что у steps[].file и steps[].command в v1.
+_SOURCE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]{0,70}\.(?:swift|py|js|ts|mjs|md|css|html|sh|rs|go)")
+_PROGRAM = re.compile(
+    r"(?:git (?:status|diff|log|fetch|push|commit|add)|npm (?:test|run build)|rg|ls|find|pytest|"
+    r"xcodebuild|scripts/unittest\.sh)(?=\s|$)"
+)
+_ACTIONS = {
+    "bash": "Выполняет команду",
+    "read": "Читает файл",
+    "write": "Записывает файл",
+    "edit": "Изменяет файл",
+    "grep": "Ищет в проекте",
+    "find": "Ищет файлы",
+    "search": "Ищет в интернете",
+    "fetch": "Читает страницу",
+    "agent": "Запускает агента",
+    "thinking": "Обдумывает ответ",
+}
+
+
+def activity_label(action: str, *, path=None, command=None) -> str:
+    """Безопасная строка для ленты и истории, не для карточки разрешения."""
+    label = _ACTIONS.get(action, "Использует инструмент")
+    if action in ("read", "write", "edit", "grep") and isinstance(path, str):
+        name = path.replace("\\", "/").rsplit("/", 1)[-1]
+        if _SOURCE.fullmatch(name):
+            return f"{label} · {name}"
+    if action == "bash" and isinstance(command, str):
+        match = _PROGRAM.match(command)
+        if match:
+            return f"{label} · {match.group()}"
+    return label
 
 
 def validate_answer(frame: dict, kind: str, *, can_remember: bool = False) -> None:
@@ -19,7 +76,7 @@ def validate_answer(frame: dict, kind: str, *, can_remember: bool = False) -> No
     if not isinstance(identity, str) or not identity.strip():
         raise ValueError("Нужен ID вопроса")
     remember = frame.get("remember")
-    if not isinstance(remember, bool):
+    if remember is not True and remember is not False:
         raise ValueError("Нужен логический признак сохранения разрешения")
     verdict, option = frame.get("verdict"), frame.get("option")
     if kind == "choice":

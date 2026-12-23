@@ -8,6 +8,7 @@ import logging
 from typing import Any
 
 from .images import from_item, preview
+from .session_view import activity_label
 
 log = logging.getLogger(__name__)
 
@@ -58,17 +59,20 @@ def render(item: dict) -> tuple[str, str] | None:
         ]
         return "assistant", "\n\n".join(filter(None, [text, *questions]))
     if kind == "commandExecution":
-        return "tool", item.get("command", "Команда")
+        return "tool", activity_label("bash", command=item.get("command"))
     if kind == "fileChange":
-        return "tool", "Изменение: " + ", ".join(change.get("path", "") for change in item.get("changes", []))
+        changes = item.get("changes")
+        if isinstance(changes, list) and len(changes) == 1 and isinstance(changes[0], dict):
+            return "tool", activity_label("edit", path=changes[0].get("path"))
+        return "tool", "Изменяет файлы"
     if kind in {"mcpToolCall", "dynamicToolCall"}:
-        return "tool", "/".join(filter(None, [item.get("server", item.get("namespace")), item.get("tool")]))
+        return "tool", activity_label("tool")
     if kind == "webSearch":
-        return "tool", "Поиск: " + item.get("query", "")
+        return "tool", activity_label("search")
     if kind == "plan":
         return "thinking", item.get("text", "План")
     if kind == "reasoning":
-        return "thinking", "Обдумывает задачу"
+        return "thinking", activity_label("thinking")
     return None
 
 
