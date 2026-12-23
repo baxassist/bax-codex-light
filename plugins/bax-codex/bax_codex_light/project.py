@@ -399,6 +399,9 @@ class ProjectController:
                     bridge.queue.append((cid, pending["text"]))
             self.sessions[thread_id] = bridge
         bridge = self.sessions[thread_id]
+        if bridge.app is not self.app:
+            # Завершение из закрытого потока уже не придёт. Состояние восстанавливает resume.
+            bridge.pending_completion = None
         bridge.app = self.app
         bridge.history.app = self.app
         bridge._set_state(thread["status"])
@@ -659,6 +662,24 @@ class ProjectController:
             selected=self.selected,
         )
 
+    async def recording_turn(self, target: str, client_id: str) -> str:
+        # В старом хранилище каждая страница items содержит только один ход.
+        # Ищем в пределах окна recent_turns, не меняя курсор истории пользователя.
+        cursor = None
+        seen = set()
+        async with asyncio.timeout(5):
+            for _ in range(100):
+                page = await self.app.items(target, cursor, 100)
+                for row in page["data"]:
+                    item = row["item"]
+                    if item.get("type") == "userMessage" and item.get("clientId") == client_id:
+                        return row["turnId"]
+                cursor = page.get("nextCursor")
+                if not cursor or cursor in seen:
+                    break
+                seen.add(cursor)
+        return ""
+
     async def on_frame(self, frame: dict) -> None:
         try:
             kind = frame.get("type")
@@ -860,11 +881,7 @@ class ProjectController:
                     )
                 else:
                     if not turn_id:
-                        page = await self.app.items(target, None, 100)
-                        match = next(
-                            (item for item in page["data"] if item["item"].get("clientId") == client_id), None
-                        )
-                        turn_id = match["turnId"] if match else ""
+                        turn_id = await self.recording_turn(target, client_id)
                     if turn_id:
                         turns = await self.app.recent_turns(target)
                         turn = next((item for item in turns if item["id"] == turn_id), None)

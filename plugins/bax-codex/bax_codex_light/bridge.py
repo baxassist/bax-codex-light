@@ -82,6 +82,8 @@ class Bridge:
         self.turn_traces: dict[str, str] = {}
         self.delivery_receipts: dict[str, dict] = {}
         self.turn_id = ""
+        # Только начатый ход текущего потока событий, не снимок при attach.
+        self.pending_completion: str | None = None
         self.streamed: set[tuple[str, str]] = set()
         self.metadata_tasks: dict[tuple[str, str, str], asyncio.Task] = {}
         self.metadata_retry_delays = (0.05, 0.2, 0.75, 2.0, 5.0)
@@ -187,6 +189,7 @@ class Bridge:
             relay_task = None
             try:
                 self.app = AppServer(self.endpoint)
+                self.pending_completion = None
                 await self.app.open(self.on_event)
                 with contextlib.suppress(AccountUnavailable):
                     await self.app.account_scope()
@@ -775,11 +778,17 @@ class Bridge:
                     elif self.state != "ready":
                         await self.send("status", state=self.state)
                         return
+                    elif self.pending_completion is not None:
+                        # idle может прийти во время account/read, раньше turn/completed.
+                        return
                     await self.send("status", state="busy" if not target_turn else self.state)
                     # Между проверкой входа и отправкой статус/ошибки могли ждать сеть.
                     if revision != self.app.account_revision:
                         await self.send("status", state=self.state, authentication=self.app.account_state)
                         continue
+                    # За время отправки статуса мог начаться ход из терминала.
+                    if not target_turn and self.pending_completion is not None:
+                        return
                     receipt = self.delivery_receipts.get(client_id)
                     # Убираем до отправки: при обрыве повторять уже доставленную задачу нельзя.
                     if receipt is not None:
@@ -1017,6 +1026,7 @@ class Bridge:
         elif method == "turn/started":
             self.last_failure = None
             self.turn_id = params["turn"]["id"]
+            self.pending_completion = self.turn_id
             self.state = "busy"
             for identity, failure in (self.view.failures | self.failures).items():
                 if failure.get("operation") == "turn" and failure.get("turn_id") != self.turn_id:
@@ -1045,6 +1055,8 @@ class Bridge:
                 )
                 return
             if self.turn_id and self.turn_id != turn["id"]:
+                return
+            if self.pending_completion is not None and self.pending_completion != turn["id"]:
                 return
             marker = stopped_entry(turn)
             if marker and self.history:
@@ -1081,6 +1093,9 @@ class Bridge:
                 turn_id=turn["id"],
                 **({"id": self.history.high} if self.history else {}),
             )
+            self.pending_completion = None
+            if self.queue and self.state == "ready":
+                await self._drain()
         elif method in {"item/started", "item/completed"} and self.history:
             item = params["item"]
             if item.get("type") == "agentMessage" and item.get("delivery") == "async":

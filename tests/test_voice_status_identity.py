@@ -16,7 +16,9 @@ def controller():
             return_value={
                 "data": [
                     {"item": {}, "turnId": "unrelated-turn-without-client-id"},
-                    {"item": {"clientId": "owned-client-id"}, "turnId": "owned-turn"},
+                    {"item": {"clientId": "owned-client-id"}, "turnId": "missing-type"},
+                    {"item": {"type": "agentMessage", "clientId": "owned-client-id"}, "turnId": "foreign"},
+                    {"item": {"type": "userMessage", "clientId": "owned-client-id"}, "turnId": "owned-turn"},
                 ]
             }
         ),

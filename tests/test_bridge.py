@@ -180,6 +180,90 @@ async def test_next_task_is_never_steered_and_keeps_its_identity(tmp_path):
     assert b.app.calls == [("current", "Задача")] and not b.app.steers
 
 
+@pytest.mark.parametrize("idle_first", [True, False])
+@pytest.mark.parametrize("status", ["completed", "interrupted", "failed"])
+async def test_next_turn_never_overtakes_native_completion(tmp_path, idle_first, status):
+    b = bridge(tmp_path)
+    b.app.active_turn_id = "first"
+    turn = {"threadId": "current", "turn": {"id": "first"}}
+    await b.on_event({"method": "turn/started", "params": turn})
+    cid = str(uuid4())
+    await b.on_frame(
+        dict(type="run", rid=cid, client_id=cid, text="Далее", intent="next", expected_turn="first")
+    )
+    idle = {"method": "thread/status/changed", "params": {"threadId": "current", "status": {"type": "idle"}}}
+    if idle_first:
+        b.app.state = "idle"
+        await b.on_event(idle)
+        # Повторный запуск очереди, например при переподключении релея, тоже не должен обогнать done.
+        await b._drain()
+        await b.on_event(
+            {"method": "turn/completed", "params": {**turn, "turn": {"id": "other", "status": "completed"}}}
+        )
+    assert not b.app.calls and b.turn_id == "first"
+    await b.on_event(
+        {"method": "turn/completed", "params": {**turn, "turn": {"id": "first", "status": status}}}
+    )
+    if not idle_first:
+        b.app.state = "idle"
+        await b.on_event(idle)
+    assert b.app.calls == [("current", "Далее")] and not b.app.steers and not b.queue
+    assert b.turn_id == "turn"
+    results = [
+        f
+        for f in b.relay.sent
+        if f["type"] == "done" or (f.get("rid") == cid and f.get("delivery") == "accepted")
+    ]
+    assert [(f["type"], f.get("turn_id"), f.get("status"), f.get("rid")) for f in results] == [
+        ("done", "first", status, None),
+        ("error.resolved", None, None, cid),
+    ]
+
+
+async def test_idle_while_checking_account_cannot_replace_the_pending_turn(tmp_path):
+    b = bridge(tmp_path)
+    b.app.active_turn_id = "first"
+    await b.on_event({"method": "turn/started", "params": {"threadId": "current", "turn": {"id": "first"}}})
+    cid = str(uuid4())
+    await b.accept_run(
+        dict(type="run", rid=cid, client_id=cid, text="Далее", intent="next", expected_turn="first")
+    )
+    checking, resume = asyncio.Event(), asyncio.Event()
+    account = b.app.account_scope
+
+    async def blocked():
+        checking.set()
+        await resume.wait()
+        return await account()
+
+    send = b.relay.send
+
+    async def notify(kind, **fields):
+        if kind == "status" and fields["state"] == "ready":
+            resume.set()
+        return await send(kind, **fields)
+
+    b.relay.send = notify
+    b.app.account_scope = blocked
+    async with asyncio.timeout(5):
+        issuing = asyncio.create_task(b._drain())
+        await checking.wait()
+        b.app.state = "idle"
+        idle = {
+            "method": "thread/status/changed",
+            "params": {"threadId": "current", "status": {"type": "idle"}},
+        }
+        await asyncio.gather(b.on_event(idle), issuing)
+    assert b.turn_id == "first" and not b.app.calls and len(b.queue) == 1
+    await b.on_event(
+        {
+            "method": "turn/completed",
+            "params": {"threadId": "current", "turn": {"id": "first", "status": "completed"}},
+        }
+    )
+    assert len(b.app.calls) == 1 and not b.queue and b.turn_id == "turn"
+
+
 async def test_missing_active_turn_id_queues_then_delivers_backlog_in_one_turn(tmp_path):
     b = bridge(tmp_path)
     await b.on_frame({"client_id": str(uuid4()), "type": "run", "text": "первое"})

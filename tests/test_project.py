@@ -840,6 +840,45 @@ async def test_reopen_recovers_older_page_conflict_without_starting_a_turn(tmp_p
         assert not any(c["method"] in {"thread/start", "turn/start", "turn/steer"} for c in fake.calls)
 
 
+@pytest.mark.parametrize("found", [True, False])
+async def test_voice_lookup_follows_native_cursor_without_repeating_input(tmp_path, found):
+    from uuid import uuid4
+
+    async with project_controller(tmp_path) as (fake, owner):
+        await owner.select("a")
+        await owner.select("b")
+        client, rid = str(uuid4()), str(uuid4())
+        reads = []
+
+        async def items(thread_id, cursor, limit):
+            assert thread_id == "a"
+            reads.append(cursor)
+            assert len(reads) <= 2
+            match = cursor == "older" and found
+            item = {"type": "userMessage", "clientId": client if match else str(uuid4()), "text": "То же"}
+            return {"data": [{"turnId": "voice" if match else "new", "item": item}], "nextCursor": "older"}
+
+        async def turns(thread_id):
+            assert thread_id == "a"
+            return [{"id": "voice", "status": "completed"}, {"id": "new", "status": "inProgress"}]
+
+        owner.app.items = items
+        owner.app.recent_turns = turns
+        fake.calls.clear()
+        await owner.on_frame(
+            {"type": "voice.status", "session": "a", "client_id": client, "turn_id": "", "rid": rid}
+        )
+        assert reads == [None, "older"]
+        assert owner.selected == "b" and not fake.calls
+        assert owner.relay.frames[-1] == {
+            "type": "voice.status",
+            "session": "a",
+            "rid": rid,
+            "turn_id": "voice" if found else "",
+            "status": "completed" if found else "unknown",
+        }
+
+
 async def test_server_voice_job_runs_in_original_background_session_without_selection(tmp_path):
     from uuid import uuid4
 
