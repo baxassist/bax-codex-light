@@ -19,6 +19,7 @@ from .appserver import AccountUnavailable, AppServer, RPCError, RPCRejected
 from .connection import Relay, network_error
 from .errors import failure_fields, safe_message
 from .history import History, message_id, message_key, render, stopped_entry, submission_key
+from .history_page import HistoryPage
 from .preferences import Preferences
 from .registry import Registration, Registry
 from .session_view import SessionView, validate_answer
@@ -27,7 +28,7 @@ from .tracing import command_context, valid_parent
 log = logging.getLogger(__name__)
 SUPPORTS = ["subscribe", "run", "answer", "history", "files.list", "files.read", "power.get", "power.set"]
 SUPPORTS.append("attachments")
-SUPPORTS.extend(["history.done", "session.view"])
+SUPPORTS.extend(["history.done", "history.fast.v1", "session.view"])
 
 
 @dataclass
@@ -275,6 +276,9 @@ class Bridge:
 
     async def send(self, frame_type: str, **fields) -> bool:
         await self.prepare_message(frame_type, fields)
+        return await self._prepared(frame_type, **fields)
+
+    async def _prepared(self, frame_type: str, **fields) -> bool:
         self.view.observe(frame_type, fields)
         if self.view.enabled and frame_type == "history.done":
             fields["view"] = self.make_view(force=True)
@@ -379,7 +383,7 @@ class Bridge:
                 remaining.append(question_id)
         submission.answer_question_ids = remaining
 
-    async def send_history(self, before: int | None = None, limit: int = 50) -> None:
+    async def send_history(self, before: int | None = None, limit: int = 50) -> HistoryPage:
         if not self.history:
             raise RPCError("Codex ещё не подключён")
         rows = await self.history.page(before, limit)
@@ -424,8 +428,14 @@ class Bridge:
                             ),
                         }
                     )
-        for row in sorted(rows, key=lambda row: row["id"]):
-            await self.send("message", **row)
+        page = HistoryPage()
+        for row in rows:
+            if row["kind"] == "assistant":
+                await self.prepare_message("message", row)
+        for kind, fields in page.frames(sorted(rows, key=lambda row: row["id"])):
+            if not await self._prepared(kind, **fields):
+                raise ConnectionError("Передача страницы истории прервана")
+        return page
 
     async def send_failures(self) -> None:
         baseline = self.view.revision
@@ -468,14 +478,13 @@ class Bridge:
         if self.codex_status == "systemError" and not turns and not self.last_failure:
             await self.send_turn_failure()
 
-    async def finish_history(self) -> None:
-        # Старые клиенты получают прежний порядок; новый снимок включает ошибки
-        # до явного завершения, чтобы телефон применил одно состояние.
-        if self.view.enabled:
-            await self.send_failures()
-        await self.send("history.done")
-        if not self.view.enabled:
-            await self.send_failures()
+    async def finish_history(self, page: HistoryPage) -> None:
+        await self.send_failures()
+        if not await self.send("history.done"):
+            return
+        for fields in page.media:
+            if not await self.send("history.images", **fields):
+                break
 
     async def send_turn_failure(self, turn: dict | None = None, *, will_retry: bool = False) -> dict:
         if turn is None:
@@ -535,16 +544,16 @@ class Bridge:
                 self.view.enabled = self.view.enabled or frame.get("view_protocol") == 1
                 await self.on_ready()
                 await self.send_view(frame.get("rid"))
-                await self.send_history(limit=max(1, min(int(frame.get("limit", 50)), 100)))
+                page = await self.send_history(limit=max(1, min(int(frame.get("limit", 50)), 100)))
                 await self.show_question(replay=True)
                 await self.send("background", tasks=[])
                 await self.send("status", state=self.state)
-                await self.finish_history()
+                await self.finish_history(page)
             elif kind == "history":
-                await self.send_history(
+                page = await self.send_history(
                     int(frame.get("before", 0)), max(1, min(int(frame.get("limit", 50)), 100))
                 )
-                await self.finish_history()
+                await self.finish_history(page)
             elif kind == "run":
                 await self.accept_run(frame)
                 await self._drain()

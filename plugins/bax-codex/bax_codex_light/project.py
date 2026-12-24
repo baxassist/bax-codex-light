@@ -19,6 +19,7 @@ from .bridge import SUPPORTS, Bridge, Submission
 from .connection import Relay, network_error
 from .errors import failure_fields, safe_message
 from .history import History
+from .history_page import HistoryPage
 from .permission_settings import PRESETS, choices, mode_of, options
 from .preferences import Preferences
 from .registry import Registration, Registry
@@ -108,9 +109,10 @@ class SessionBridge(Bridge):
             self.owner.save()
             await self.owner.send_model_settings(self.thread_id)
 
-    async def send_history(self, before: int | None = None, limit: int = 50) -> None:
-        await super().send_history(before, limit)
+    async def send_history(self, before: int | None = None, limit: int = 50) -> HistoryPage:
+        page = await super().send_history(before, limit)
         self.owner.save()  # Прочитанная история могла подтвердить ранее неопределённую доставку.
+        return page
 
     def view_supports(self) -> list[str]:
         return PROJECT_SUPPORTS
@@ -585,9 +587,7 @@ class ProjectController:
         self.save()
         await self.publish_selection(rid)
         if self.relay and self.relay.connected:
-            await bridge.send_history()
-            await bridge.show_question(replay=True)
-            await bridge.finish_history()
+            # Страница принадлежит только следующей адресной подписке клиента.
             await self.send_sessions()
 
     def can_archive(self, thread: dict) -> bool:
@@ -707,10 +707,9 @@ class ProjectController:
                 if bridge:
                     bridge.view.enabled = self.session_view_enabled
                     await bridge.send_view(frame.get("rid"))
-                    await bridge.send_history(limit=max(1, min(int(frame.get("limit", 50)), 100)))
+                    page = await bridge.send_history(limit=max(1, min(int(frame.get("limit", 50)), 100)))
                     await bridge.show_question(replay=True)
-                if bridge:
-                    await bridge.finish_history()
+                    await bridge.finish_history(page)
                 else:
                     await self.send("history.done", session=selected)
                 await self.send_sessions()

@@ -118,11 +118,33 @@ async def test_step_is_safe_and_stable_in_live_and_history(tmp_path, item, label
     b.relay.sent.clear()
     b.app.history_items = [{"turnId": "turn", "item": item}]
     await b.on_frame({"type": "subscribe", "rid": "history", "view_protocol": 1})
-    (step,) = [f for f in b.relay.sent if f["type"] == "message"]
-    assert step["kind"] == "steps" and step["text"] == label
+    (batch,) = [f for f in b.relay.sent if f["type"] == "history.tools"]
+    (step,) = batch["items"]
+    assert step["kind"] == live[0]["kind"] and step["text"] == label
+    assert step["turn_id"] == "turn" and batch["session"] == "current"
     assert step["message_id"] == live[0]["message_id"] == live[1]["message_id"]
     assert any(f["type"] == "history.done" for f in b.relay.sent)
     assert "private-value" not in str(b.relay.sent)
+
+
+async def test_failed_step_write_never_acknowledges_partial_history(tmp_path):
+    b = bridge(tmp_path)
+    b.app.history_items = [
+        {"turnId": "turn", "item": {"id": str(n), "type": "commandExecution", "command": "git diff"}}
+        for n in range(65)
+    ]
+    send = b.relay.send
+
+    async def interrupted(kind, **fields):
+        await send(kind, **fields)
+        return kind != "history.tools"
+
+    b.relay.send = interrupted
+    await b.on_frame({"type": "subscribe", "rid": "read", "view_protocol": 1})
+    (batch,) = [row for row in b.relay.sent if row["type"] == "history.tools"]
+    assert len(batch["items"]) == 64
+    assert not any(row["type"] == "history.done" for row in b.relay.sent)
+    assert any(row["type"] == "error" and row.get("rid") == "read" for row in b.relay.sent)
 
 
 async def test_opted_in_history_contains_final_control_snapshot_and_reconciles_native_success(tmp_path):

@@ -17,6 +17,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from . import __version__
+from .history_page import history_error
 from .power import IdleSleepGuard
 from .protocol import backoff, frame, parse, sign
 from .registry import Registration
@@ -94,6 +95,7 @@ class Relay:
         try:
             if (rid := _history_rid.get()) and frame_type in {
                 "message",
+                "history.tools",
                 "history.done",
                 "error",
                 "session.view",
@@ -193,6 +195,9 @@ class Relay:
                     if message.get("type") == "ping":
                         await ws.send(frame("pong"))
                     elif message.get("type") != "pong":
+                        if problem := history_error(message):
+                            await self.send("error", **problem)
+                            continue
                         if message.get("type") in {"subscribe", "history"}:
                             await cancel_history()
                             history_task = asyncio.create_task(read_history(message))

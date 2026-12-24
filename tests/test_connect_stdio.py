@@ -39,7 +39,7 @@ async def test_connect_stdio_to_relay_to_exact_codex_thread(tmp_path, packaged, 
         await ws.send(json.dumps({"v": 1, "type": "ready", "agent": agent}))
         sockets.append(ws)
         connected.set()
-        await ws.send(json.dumps({"v": 1, "type": "subscribe"}))
+        await ws.send(json.dumps({"v": 1, "type": "subscribe", "rid": "read", "history_format": "fast.v1"}))
         async for payload in ws:
             message = json.loads(payload)
             messages.append(message)

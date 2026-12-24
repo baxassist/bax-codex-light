@@ -22,7 +22,7 @@ async def test_commands_pass_suspended_history_and_cancel_obsolete_snapshot(tmp_
         await ws.send(json.dumps({"v": 1, "type": "challenge", "nonce": "n", "ts": 1}))
         await ws.recv()
         await ws.send(json.dumps({"v": 1, "type": "ready", "agent": "agent"}))
-        await ws.send(json.dumps({"v": 1, "type": "subscribe", "rid": "old"}))
+        await ws.send(json.dumps({"v": 1, "type": "subscribe", "rid": "old", "history_format": "fast.v1"}))
         await asyncio.wait_for(entered.wait(), 2)
         # Эта квитанция должна прийти ДО окончания чтения/передачи истории.
         await ws.send(json.dumps({"v": 1, "type": "run", "rid": "run"}))
@@ -30,7 +30,8 @@ async def test_commands_pass_suspended_history_and_cancel_obsolete_snapshot(tmp_
         if replacement == "disconnect":
             await ws.close()
         else:
-            await ws.send(json.dumps({"v": 1, "type": replacement, "rid": "new"}))
+            fields = {"history_format": "fast.v1"} if replacement == "subscribe" else {}
+            await ws.send(json.dumps({"v": 1, "type": replacement, "rid": "new", **fields}))
             received.append(json.loads(await asyncio.wait_for(ws.recv(), 2)))
         await asyncio.wait_for(cancelled.wait(), 2)
         completed.set()

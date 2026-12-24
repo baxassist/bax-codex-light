@@ -216,18 +216,7 @@ class History:
                 row["event"] = "stopped"
                 if entry.get("created_at"):
                     row["created_at"] = entry["created_at"]
-            if row["kind"] in {"tool", "thinking"}:
-                if rows and rows[-1]["kind"] == "steps":
-                    rows[-1].update(
-                        id=row["id"],
-                        message_id=row["message_id"],
-                        text=row["text"],
-                        count=rows[-1]["count"] + 1,
-                    )
-                else:
-                    rows.append({**row, "kind": "steps", "count": 1})
-            else:
-                rows.append(row)
+            rows.append(row)
         if preview_boundary:
             rows = [row for row in rows if row["id"] < before]
         if rows:

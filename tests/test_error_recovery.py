@@ -181,7 +181,7 @@ async def test_live_first_message_after_empty_subscribe_has_valid_older_page(tmp
     assert not any(f["type"] == "message" for f in b.relay.sent)
 
 
-async def test_live_anchor_and_folded_steps_can_page_without_registered_boundary():
+async def test_live_anchor_and_steps_can_page_without_registered_boundary():
     pages = Pages(
         {
             None: {
@@ -201,7 +201,7 @@ async def test_live_anchor_and_folded_steps_can_page_without_registered_boundary
     history.live_id("new", "turn")
     rows = await history.page(boundary, limit=1)
     assert [row["text"] for row in rows] == ["Старый вопрос", "Выполняет команду"]
-    assert rows[-1]["kind"] == "steps" and rows[-1]["count"] == 1
+    assert rows[-1]["kind"] == "tool" and rows[-1]["message_id"]
     assert all(row["id"] < boundary for row in rows)
     assert await history.page(rows[0]["id"], limit=1) == []
     with pytest.raises(ValueError, match="Неизвестный курсор"):

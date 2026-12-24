@@ -398,6 +398,8 @@ async def test_system_error_session_opens_with_history_and_failure_reason(tmp_pa
             await owner.close_session("a", "unsafe")
         assert "a" not in fake.archived
         await owner.select("a")
+        assert not any(f["type"] in {"message", "history.done"} for f in owner.relay.frames)
+        await owner.on_frame({"type": "subscribe", "rid": str(uuid4()), "view_protocol": 1})
         assert owner.selected == "a"
         assert owner.sessions["a"].state == "ready"
         assert any(
@@ -408,7 +410,7 @@ async def test_system_error_session_opens_with_history_and_failure_reason(tmp_pa
             for frame in owner.relay.frames
         )
         frames = owner.relay.frames
-        assert next(i for i, f in enumerate(frames) if f["type"] == "history.done") < next(
+        assert next(i for i, f in enumerate(frames) if f["type"] == "history.done") > next(
             i for i, f in enumerate(frames) if f["type"] == "error"
         )
         owner.relay.frames.clear()
@@ -441,6 +443,7 @@ async def test_failure_details_unavailable_do_not_block_history(tmp_path):
         owner.app.last_turn_failure = unavailable
         owner.app.recent_turns = unavailable
         await owner.select("a")
+        await owner.on_frame({"type": "subscribe", "rid": str(uuid4()), "view_protocol": 1})
         assert owner.selected == "a" and owner.sessions["a"].state == "ready"
         assert any(frame["type"] == "history.done" for frame in owner.relay.frames)
         assert any(
@@ -679,6 +682,8 @@ async def test_close_archives_idle_thread_and_restore_reads_history(tmp_path):
             }
         )
         assert owner.selected == "a" and "a" not in fake.archived
+        assert not any(f["type"] == "history.done" for f in owner.relay.frames)
+        await owner.on_frame({"type": "subscribe", "rid": str(uuid4()), "view_protocol": 1})
         assert any(f.get("text") == "История a" and f.get("session") == "a" for f in owner.relay.frames)
 
 

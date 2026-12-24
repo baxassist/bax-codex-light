@@ -24,6 +24,10 @@ def registration(server):
     )
 
 
+def read_page(kind="subscribe", **fields):
+    return json.dumps({"v": 1, "type": kind, "rid": str(uuid4()), "history_format": "fast.v1", **fields})
+
+
 async def test_relay_older_history_with_reused_ids_preserves_every_message(tmp_path):
     fake = FakeApp(tmp_path)
     fake.items_error = "thread/items/list is not supported yet"
@@ -63,14 +67,16 @@ async def test_relay_older_history_with_reused_ids_preserves_every_message(tmp_p
         try:
             await b.start()
             await until(lambda: bool(sockets))
-            await sockets[0].send(json.dumps({"v": 1, "type": "subscribe", "limit": 2}))
+            await sockets[0].send(json.dumps({"v": 1, "type": "subscribe", "rid": "obsolete"}))
+            await until(lambda: any(f.get("rid") == "obsolete" and f["type"] == "error" for f in mobile))
+            assert not any(f["type"] == "history.done" for f in mobile)
+            mobile.clear()
+            await sockets[0].send(read_page(limit=2))
             await until(lambda: any(f["type"] == "history.done" for f in mobile))
             newest = [f for f in mobile if f["type"] == "message"]
             assert [r["text"] for r in newest] == ["Задача new", "Ответ new"]
             mobile.clear()
-            await sockets[0].send(
-                json.dumps({"v": 1, "type": "history", "before": newest[0]["id"], "limit": 2})
-            )
+            await sockets[0].send(read_page("history", before=newest[0]["id"], limit=2))
             await until(lambda: any(f["type"] == "history.done" for f in mobile))
             older = [f for f in mobile if f["type"] == "message"]
             assert [r["text"] for r in older] == ["Задача old", "Ответ old"]
@@ -78,7 +84,7 @@ async def test_relay_older_history_with_reused_ids_preserves_every_message(tmp_p
             identities = {r["text"]: r["message_id"] for r in older + newest}
             assert len(set(identities.values())) == 4
             mobile.clear()
-            await sockets[0].send(json.dumps({"v": 1, "type": "subscribe", "limit": 50}))
+            await sockets[0].send(read_page(limit=50))
             await until(lambda: any(f["type"] == "history.done" for f in mobile))
             assert {r["text"]: r["message_id"] for r in mobile if r["type"] == "message"} == identities
             assert not any(f["type"] == "error" for f in mobile)
@@ -103,7 +109,7 @@ async def test_relay_hmac_thread_history_run_and_live_answer(tmp_path):
         assert auth["sign"] == sign(registered.secret, "nonce", 123, registered.key_id)
         await ws.send(json.dumps({"v": 1, "type": "ready", "agent": registered.agent, "user": "user"}))
         engine_socket.append(ws)
-        await ws.send(json.dumps({"v": 1, "type": "subscribe"}))
+        await ws.send(read_page())
         async for raw in ws:
             mobile.append(json.loads(raw))
 
@@ -193,7 +199,7 @@ async def test_busy_comment_is_steered_immediately_and_history_reconnect_does_no
         await ws.recv()
         await ws.send(json.dumps({"v": 1, "type": "ready", "agent": reg.agent}))
         sockets.append(ws)
-        await ws.send(json.dumps({"v": 1, "type": "subscribe"}))
+        await ws.send(read_page())
         async for raw in ws:
             mobile.append(json.loads(raw))
 
@@ -214,7 +220,7 @@ async def test_busy_comment_is_steered_immediately_and_history_reconnect_does_no
             await until(lambda: len(questions()) == 1)
             await until(lambda: any(call["method"] == "turn/steer" for call in fake.calls))
             preview_id = questions()[0]["id"]
-            await sockets[-1].send(json.dumps({"v": 1, "type": "subscribe"}))
+            await sockets[-1].send(read_page())
             await until(lambda: len(questions()) == 2)
             assert not fake.started.is_set()
 
@@ -239,7 +245,7 @@ async def test_busy_comment_is_steered_immediately_and_history_reconnect_does_no
             assert questions()[-1]["id"] == preview_id
 
             marker = len(mobile)
-            await sockets[-1].send(json.dumps({"v": 1, "type": "subscribe"}))
+            await sockets[-1].send(read_page())
             await until(lambda: any(frame.get("type") == "background" for frame in mobile[marker:]))
             restored = [
                 frame
@@ -263,7 +269,7 @@ async def test_busy_comment_is_steered_immediately_and_history_reconnect_does_no
             )
             await until(lambda: any(frame.get("text") == "Актуальное уточнение учтено" for frame in mobile))
             marker = len(mobile)
-            await sockets[-1].send(json.dumps({"v": 1, "type": "subscribe"}))
+            await sockets[-1].send(read_page())
             await until(lambda: any(frame.get("type") == "background" for frame in mobile[marker:]))
             rows = [frame for frame in mobile[marker:] if frame.get("type") == "message"]
             assert rows[-1]["text"] == "Актуальное уточнение учтено"

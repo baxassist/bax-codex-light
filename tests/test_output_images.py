@@ -1,4 +1,5 @@
 import base64
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -113,12 +114,20 @@ async def test_live_and_history_share_delivery_without_user_file_reads(tmp_path,
     bridge.history = type("History", (), {"recorded": {}, "page": None})()
 
     async def page(before, limit):
-        return [{"id": 1, "kind": "assistant", "text": f"![Макет]({url})"}]
+        return [{"id": 1, "message_id": "photo", "kind": "assistant", "text": f"![Макет]({url})"}]
 
     bridge.history.page = page
     if project_mode:
         bridge.owner.save = lambda: None
-    await bridge.send_history()
-    assert "data" in bridge.relay.sent[-1]["images"][0]
+    history = await bridge.send_history()
+    preview = bridge.relay.sent[-1]
+    assert "data" not in preview["images"][0] and preview["images"][0]["error"]
+    bridge.app = type("App", (), {"recent_turns": AsyncMock(return_value=[])})()
+    await bridge.finish_history(history)
+    done, media = bridge.relay.sent[-2:]
+    assert done["type"] == "history.done" and media["type"] == "history.images"
+    assert media["media_id"] == preview["media_id"] and media["message_id"] == "photo"
+    assert media["images"] == bridge.relay.sent[0]["images"]
+    assert "history_rid" not in media and "rid" not in media
     await bridge.send("message", id=2, kind="tool", text=f"![Макет]({path})")
     assert "images" not in bridge.relay.sent[-1]

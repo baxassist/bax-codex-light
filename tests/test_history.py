@@ -38,7 +38,7 @@ async def test_reused_native_item_ids_in_different_turns_keep_all_messages(separ
     assert await history.page(rows[0]["id"]) == []
 
 
-async def test_pagination_is_stable_and_steps_folded():
+async def test_pagination_is_stable_and_keeps_each_step():
     pages = Pages(
         {
             None: {
@@ -55,8 +55,8 @@ async def test_pagination_is_stable_and_steps_folded():
     )
     history = History(pages, "current")
     first = await history.page(limit=2)
-    assert [row["kind"] for row in first] == ["user", "steps", "assistant"]
-    assert first[1]["count"] == 2
+    assert [row["kind"] for row in first] == ["user", "tool", "tool", "assistant"]
+    assert len({row["message_id"] for row in first}) == 4
     assert [r["id"] for r in first] == sorted(r["id"] for r in first)
     assert await history.page(limit=2) == first
     old = await history.page(first[0]["id"], 2)

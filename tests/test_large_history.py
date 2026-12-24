@@ -68,7 +68,7 @@ async def test_large_legacy_tool_output_keeps_history_and_live_connection(tmp_pa
             rows = await History(app, "current").page()
             assert [(row["kind"], row["text"]) for row in rows] == [
                 ("user", "Продолжай проверку"),
-                ("steps", "Выполняет команду · pytest"),
+                ("tool", "Выполняет команду · pytest"),
                 ("assistant", "Проверка выполнена"),
             ]
             assert len(json.dumps(rows).encode()) < 2000

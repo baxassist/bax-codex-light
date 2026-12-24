@@ -55,8 +55,8 @@ async def test_real_transport_correlates_reply_without_leaking_to_next_command(t
         await ws.send(
             json.dumps({"v": 1, "type": "ready", "agent": connection.registration.agent, "user": "u"})
         )
-        for fields in ({"traceparent": PARENT}, {}):
-            await ws.send(json.dumps({"v": 1, "type": "history", **fields}))
+        for fields in ({"traceparent": PARENT, "rid": "one"}, {"rid": "two"}):
+            await ws.send(json.dumps({"v": 1, "type": "history", "history_format": "fast.v1", **fields}))
             received.append(json.loads(await ws.recv()))
         completed.set()
         await ws.wait_closed()
